@@ -1,0 +1,82 @@
+{
+    "name": "ai-forge-sandbox",
+    "version": "0.1.0",
+    "description": "A library for analyzing AI agent function call tools",
+    "main": "dist/ai-forge-sandbox.cjs.js",
+    "module": "dist/ai-forge-sandbox.esm.js",
+    "browser": "dist/ai-forge-sandbox.umd.js",
+    "types": "dist/src/index.d.ts",
+    "type": "module",
+    "files": [
+        "dist"
+    ],
+    "scripts": {
+        "sync:dependency-libs": "node scripts/bundle/sync-dependency-libs.mjs",
+        "build": "rollup -c rollup.config.mjs",
+        "dev": "npm run sync:dependency-libs && rollup -c rollup.config.mjs -w",
+        "test": "jest",
+        "test:watch": "jest --watch",
+        "lint": "eslint src",
+        "serve": "http-server -o -p 12888 .",
+        "watch": "concurrently \"npm run dev\" \"npm run serve\"",
+        "generate-rules": "node scripts/rules/index.js all",
+        "prepublishOnly": "npm run lint && npm run test && npm run build",
+        "preversion": "npm run lint",
+        "version": "npm run lint && npm run build && git add -A dist",
+        "postversion": "git push && git push --tags",
+        "release": "npm run test && npm version patch && npm publish"
+    },
+    "keywords": [
+        "ai",
+        "agent",
+        "function-call",
+        "tools"
+    ],
+    "author": "",
+    "license": "MIT",
+    "engines": {
+        "node": ">=20.0.0"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/yourusername/ai-forge-sandbox.git"
+    },
+    "bugs": {
+        "url": "https://github.com/yourusername/ai-forge-sandbox/issues"
+    },
+    "homepage": "https://github.com/yourusername/ai-forge-sandbox#readme",
+    "publishConfig": {
+        "access": "public"
+    },
+    "dependencies": {
+        "ai-forge-core": "workspace:*",
+        "ai-forge-parser": "workspace:*"
+    },
+    "peerDependencies": {
+        "ai-forge-core": "^0.1.0",
+        "ai-forge-parser": "^0.1.0"
+    },
+    "devDependencies": {
+        "@jest/globals": "^30.3.0",
+        "@rollup/plugin-alias": "^6.0.0",
+        "@rollup/plugin-commonjs": "^29.0.2",
+        "@rollup/plugin-json": "^6.1.0",
+        "@rollup/plugin-node-resolve": "^16.0.3",
+        "@rollup/plugin-terser": "^1.0.0",
+        "@rollup/plugin-typescript": "^12.3.0",
+        "@types/jest": "^30.0.0",
+        "@types/moo": "^0.5.10",
+        "@types/nearley": "^2.11.5",
+        "chokidar-cli": "^3.0.0",
+        "concurrently": "^9.2.1",
+        "eslint": "^10.2.0",
+        "http-server": "^14.1.1",
+        "jest": "^30.3.0",
+        "rollup": "^4.60.1",
+        "rollup-plugin-visualizer": "^7.0.1",
+        "ts-jest": "^29.4.9",
+        "tslib": "^2.8.1",
+        "typescript": "^6.0.2",
+        "typescript-eslint": "^8.58.0"
+    }
+}

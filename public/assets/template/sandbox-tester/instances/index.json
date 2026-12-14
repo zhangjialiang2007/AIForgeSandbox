@@ -1,0 +1,112 @@
+{
+    "instances": {
+        "simple-data-processor": {
+            "name": "简单数据处理器",
+            "description": "用于处理简单数据流的分析和异常检测实例",
+            "file": "simple-data-processor.js",
+            "className": "SimpleDataProcessor",
+            "category": "数据处理",
+            "features": [
+                "数据平滑处理",
+                "异常检测",
+                "统计分析",
+                "警报生成"
+            ],
+            "config": {
+                "bufferSize": 50,
+                "alertThreshold": 150,
+                "smoothingFactor": 0.3
+            }
+        },
+        "realtime-data-processor": {
+            "name": "实时数据处理器",
+            "description": "用于处理实时数据流的分析和异常检测实例",
+            "file": "realtime-data-processor.js",
+            "className": "RealtimeDataProcessor",
+            "category": "数据处理",
+            "compatibleWith": [
+                "realtime-monitor"
+            ],
+            "features": [
+                "数据平滑处理",
+                "异常检测",
+                "统计分析",
+                "警报生成"
+            ],
+            "config": {
+                "bufferSize": 50,
+                "alertThreshold": 150,
+                "smoothingFactor": 0.3
+            },
+            "methods": [
+                "processDataPoint",
+                "getStatistics",
+                "reset",
+                "updateConfig",
+                "getStatus"
+            ]
+        },
+        "task-analytics": {
+            "name": "任务分析器",
+            "description": "用于分析任务队列执行性能和趋势的实例",
+            "file": "task-analytics.js",
+            "className": "TaskAnalytics",
+            "category": "性能分析",
+            "compatibleWith": [
+                "task-queue-processor"
+            ],
+            "features": [
+                "性能指标统计",
+                "趋势分析",
+                "类型统计",
+                "建议生成"
+            ],
+            "config": {
+                "analysisWindow": 100,
+                "performanceThreshold": 5000
+            },
+            "methods": [
+                "analyzeTask",
+                "getDetailedReport",
+                "reset",
+                "getStatus"
+            ]
+        }
+    },
+    "templates": {
+        "simple-data-processor": {
+            "instances": [
+                "simple-data-processor"
+            ],
+            "description": "简单数据处理器模板的推荐实例配置"
+        },
+        "realtime-monitor": {
+            "instances": [
+                "realtime-data-processor"
+            ],
+            "description": "实时监控模板的推荐实例配置"
+        },
+        "task-queue-processor": {
+            "instances": [
+                "task-analytics"
+            ],
+            "description": "任务队列处理器模板的推荐实例配置"
+        },
+        "chatbot-simulator": {
+            "instances": [],
+            "description": "聊天机器人模拟器暂无推荐实例"
+        },
+        "game-loop-simulator": {
+            "instances": [],
+            "description": "游戏循环模拟器暂无推荐实例"
+        }
+    },
+    "autoLoad": {
+        "enabled": true,
+        "loadOnTemplateSelect": true,
+        "createInstanceTabs": true,
+        "generateUsageExamples": true
+    },
+    "version": "1.0.0",
+    "lastUpdated": "2024-01-01"
+}

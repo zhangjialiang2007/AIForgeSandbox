@@ -1,0 +1,137 @@
+{
+  "presets": {
+    "basic": {
+      "name": "基础功能测试",
+      "description": "测试基本的 JavaScript 功能，包括数据类型、运算、字符串和数组操作",
+      "file": "basic.js",
+      "category": "基础",
+      "difficulty": "初级",
+      "tags": ["基础", "数据类型", "运算"]
+    },
+    "variables": {
+      "name": "变量和函数测试",
+      "description": "测试变量声明、作用域、函数定义、闭包和解构赋值",
+      "file": "variables.js",
+      "category": "语法",
+      "difficulty": "中级",
+      "tags": ["变量", "函数", "闭包", "解构"]
+    },
+    "errors": {
+      "name": "错误处理测试",
+      "description": "测试 try-catch 错误处理、自定义错误类型和异步错误处理",
+      "file": "errors.js",
+      "category": "错误处理",
+      "difficulty": "中级",
+      "tags": ["错误处理", "异常", "调试"]
+    },
+    "async": {
+      "name": "异步操作测试",
+      "description": "测试 Promise、async/await、Promise.all 和并发控制",
+      "file": "async.js",
+      "category": "异步编程",
+      "difficulty": "高级",
+      "tags": ["Promise", "async", "并发", "异步"]
+    },
+    "data": {
+      "name": "数据处理测试",
+      "description": "测试数组方法、对象处理、Set/Map 和数据转换",
+      "file": "data.js",
+      "category": "数据处理",
+      "difficulty": "中级",
+      "tags": ["数组", "对象", "数据处理", "集合"]
+    },
+    "performance": {
+      "name": "性能和实例测试",
+      "description": "测试计算密集型任务、性能监控和内存使用情况",
+      "file": "performance.js",
+      "category": "性能优化",
+      "difficulty": "高级",
+      "tags": ["性能", "优化", "内存", "监控"]
+    },
+    "realtime-monitor": {
+      "name": "实时数据监控",
+      "description": "持续运行的实时数据监控系统，支持暂停和停止控制",
+      "file": "realtime-monitor.js",
+      "category": "持续运行",
+      "difficulty": "高级",
+      "tags": ["实时", "监控", "持续运行", "数据分析"],
+      "features": ["持续运行", "可暂停", "可停止", "数据生成", "状态监控"],
+      "controlMethods": ["start", "pause", "stop", "getStatus"]
+    },
+    "chatbot-simulator": {
+      "name": "聊天机器人模拟器",
+      "description": "模拟持续响应的聊天机器人，支持对话循环和状态控制",
+      "file": "chatbot-simulator.js",
+      "category": "持续运行",
+      "difficulty": "中级",
+      "tags": ["聊天机器人", "对话", "持续运行", "AI模拟"],
+      "features": ["持续对话", "可暂停", "可停止", "消息处理", "个性化回复"],
+      "controlMethods": ["start", "pause", "stop", "sendMessage", "getStatus"]
+    },
+    "task-queue-processor": {
+      "name": "任务队列处理器",
+      "description": "持续处理任务队列的系统，支持并发控制和优先级管理",
+      "file": "task-queue-processor.js",
+      "category": "持续运行",
+      "difficulty": "高级",
+      "tags": ["任务队列", "并发", "持续运行", "优先级"],
+      "features": ["持续处理", "可暂停", "可停止", "并发控制", "优先级队列"],
+      "controlMethods": ["start", "pause", "stop", "addCustomTask", "getStatus"]
+    },
+    "game-loop-simulator": {
+      "name": "游戏循环模拟器",
+      "description": "模拟简单游戏循环，包含玩家、敌人和游戏逻辑的持续运行系统",
+      "file": "game-loop-simulator.js",
+      "category": "持续运行",
+      "difficulty": "高级",
+      "tags": ["游戏循环", "实时渲染", "持续运行", "游戏逻辑"],
+      "features": ["持续游戏循环", "可暂停", "可停止", "实体管理", "碰撞检测"],
+      "controlMethods": ["start", "pause", "stop", "getStatus"]
+    }
+  },
+  "categories": [
+    "基础",
+    "语法",
+    "错误处理",
+    "异步编程",
+    "数据处理",
+    "性能优化",
+    "持续运行"
+  ],
+  "difficulty_levels": [
+    "初级",
+    "中级",
+    "高级"
+  ],
+  "continuousRunning": {
+    "description": "持续运行模板支持暂停和停止控制",
+    "supportedMethods": ["start", "pause", "stop", "getStatus"],
+    "detectionPatterns": [
+      "setInterval",
+      "setTimeout",
+      "while(true)",
+      "for(;;)",
+      "requestAnimationFrame",
+      ".start()",
+      "monitor.start",
+      "chatBot.start",
+      "taskProcessor.start",
+      "gameWorld.start"
+    ]
+  },
+  "version": "2.0.0",
+  "last_updated": "2024-08-22",
+  "changelog": {
+    "2.0.0": [
+      "添加持续运行模板支持",
+      "实现媒体播放器风格的控制界面",
+      "添加实例文件自动加载功能",
+      "支持暂停和停止控制",
+      "新增4个持续运行模板"
+    ],
+    "1.0.0": [
+      "初始版本",
+      "基础模板功能"
+    ]
+  }
+}

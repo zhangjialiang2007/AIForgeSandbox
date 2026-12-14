@@ -1,0 +1,2889 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>沙箱测试器</title>
+
+    <!-- 添加 favicon -->
+    <link rel="icon" type="image/x-icon" href="./favicon.ico">
+
+    <!-- UMD 顺序：core → parser（external）→ sandbox（依赖前两者） -->
+    <script src="../dist/ai-forge-core.umd.js"></script>
+    <script src="../dist/ai-forge-parser.umd.js"></script>
+    <script src="../dist/ai-forge-sandbox.umd.js"></script>
+
+    <!-- 引入 Monaco Editor -->
+    <script>
+        // Monaco Editor 加载器，支持备用CDN
+        function loadMonacoEditor() {
+            // 初始化加载状态
+            window.monacoLoaderLoaded = false;
+
+            const cdnUrls = [
+                'https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/min/vs/loader.js',
+                'https://unpkg.com/monaco-editor@0.44.0/min/vs/loader.js',
+                'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs/loader.js'
+            ];
+
+            let currentIndex = 0;
+
+            function tryLoadScript(url) {
+                return new Promise((resolve, reject) => {
+                    const script = document.createElement('script');
+                    script.src = url;
+                    script.onload = () => {
+                        console.log('Monaco Editor loader 加载成功:', url);
+                        // 等待一小段时间确保模块完全加载
+                        setTimeout(() => {
+                            window.monacoLoaderLoaded = true;
+                            resolve();
+                        }, 100);
+                    };
+                    script.onerror = () => {
+                        console.warn('Monaco Editor loader 加载失败:', url);
+                        reject();
+                    };
+                    document.head.appendChild(script);
+                });
+            }
+
+            function loadNext() {
+                if (currentIndex >= cdnUrls.length) {
+                    console.error('所有 Monaco Editor CDN 都加载失败');
+                    window.monacoLoaderLoaded = false; // 明确标记为加载失败
+                    return;
+                }
+
+                tryLoadScript(cdnUrls[currentIndex])
+                    .then(() => {
+                        // 加载成功，标记为已加载
+                        window.monacoLoaderLoaded = true;
+                    })
+                    .catch(() => {
+                        currentIndex++;
+                        loadNext();
+                    });
+            }
+
+            loadNext();
+        }
+
+        // 立即开始加载
+        loadMonacoEditor();
+
+        // 添加全局错误处理
+        window.addEventListener('error', function (event) {
+            if (event.message && event.message.includes('Property description must be an object')) {
+                console.warn('Monaco Editor 加载错误，尝试重新加载...');
+                // 清理可能存在的错误状态
+                if (window.monacoLoaderLoaded === true) {
+                    window.monacoLoaderLoaded = false;
+                }
+                // 延迟重新加载
+                setTimeout(() => {
+                    if (!window.monacoLoaderLoaded) {
+                        loadMonacoEditor();
+                    }
+                }, 1000);
+            }
+        });
+    </script>
+
+    <!-- 引入 JSZip 用于导出功能 -->
+    <script src="https://cdn.jsdelivr.net/npm/jszip@latest/dist/jszip.min.js"></script>
+
+    <!-- 引入样式文件 -->
+    <link rel="stylesheet" href="./css/sandbox-tester.css">
+</head>
+
+<body>
+    <!-- Toast 通知容器 -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <!-- 主容器 -->
+    <div class="main-container">
+        <!-- 左侧面板 - 脚本编辑和配置区域 -->
+        <div class="panel">
+            <div class="panel-header">
+                <span>📝 脚本编辑器</span>
+                <div class="toolbar">
+                    <select class="config-select preset-selector" id="preset-selector" disabled style="opacity: 0.5;">
+                        <option value="">等待编辑器初始化...</option>
+                        <optgroup label="基础模板">
+                            <option value="basic">基础功能测试</option>
+                            <option value="variables">变量和函数测试</option>
+                            <option value="errors">错误处理测试</option>
+                            <option value="async">异步操作测试</option>
+                            <option value="data">数据处理测试</option>
+                            <option value="performance">性能和实例测试</option>
+                        </optgroup>
+                        <optgroup label="持续运行模板">
+                            <option value="simple-data-processor">🔄 简单数据处理器</option>
+                            <option value="realtime-monitor">🔄 实时数据监控</option>
+                            <option value="chatbot-simulator">🤖 聊天机器人模拟器</option>
+                            <option value="task-queue-processor">⚙️ 任务队列处理器</option>
+                            <option value="game-loop-simulator">🎮 游戏循环模拟器</option>
+                        </optgroup>
+                    </select>
+                    <!-- 媒体播放器风格的控制按钮组 -->
+                    <div class="media-controls" id="media-controls">
+                        <button class="btn btn-success media-btn" id="run-script-btn" title="等待环境初始化..." disabled
+                            style="opacity: 0.5;">
+                            <span class="btn-icon">▶️</span>
+                            <span class="btn-text">运行</span>
+                        </button>
+                        <button class="btn btn-warning media-btn" id="pause-script-btn" title="暂停执行" disabled
+                            style="opacity: 0.5; display: none;">
+                            <span class="btn-icon">⏸️</span>
+                            <span class="btn-text">暂停</span>
+                        </button>
+                        <button class="btn btn-danger media-btn" id="stop-script-btn" title="停止执行" disabled
+                            style="opacity: 0.5; display: none;">
+                            <span class="btn-icon">⏹️</span>
+                            <span class="btn-text">停止</span>
+                        </button>
+                    </div>
+                    <button class="btn btn-secondary" id="export-project-btn">
+                        <span class="btn-icon">📦</span>
+                        导出项目
+                    </button>
+                    <button class="btn btn-secondary" id="clear-output-btn">
+                        <span class="btn-icon">🗑️</span>
+                        清空输出
+                    </button>
+                    <button class="btn btn-secondary" id="reset-layout-btn" title="重置面板布局为50/50">
+                        <span class="btn-icon">⚖️</span>
+                        重置布局
+                    </button>
+                </div>
+            </div>
+
+            <div class="panel-content">
+                <!-- 标签页系统 -->
+                <div class="tabs-container">
+                    <div class="tabs-header" id="tabs-header">
+                        <div class="tab active" data-tab="main">
+                            <span class="tab-icon">📝</span>
+                            <span class="tab-title">主脚本</span>
+                        </div>
+                        <button class="tab-add" id="add-instance-tab" title="等待编辑器初始化..." disabled
+                            style="opacity: 0.5; cursor: not-allowed;">
+                            <span>+</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 编辑器容器 -->
+                <div class="editor-container" id="editor-container"></div>
+
+                <!-- 实例管理面板 -->
+                <div class="config-panel">
+                    <div class="collapsible" id="instances-toggle">
+                        <span>🧩 实例管理</span>
+                    </div>
+                    <div class="collapsible-content" id="instances-content">
+                        <div class="config-group">
+                            <button class="btn btn-sm btn-secondary" id="refresh-instances-btn">
+                                <span>🔄</span>
+                                刷新实例
+                            </button>
+                            <button class="btn btn-sm btn-secondary" id="load-instances-btn">
+                                <span>📦</span>
+                                加载实例库
+                            </button>
+                        </div>
+                        <div class="instance-list" id="instance-list">
+                            <div class="instance-item empty-state">
+                                <div class="instance-info">
+                                    <div class="instance-name">暂无实例</div>
+                                    <div class="instance-type">使用标签页上的 + 按钮创建实例，注册代码将自动生成</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 沙箱配置面板 -->
+                <div class="config-panel">
+                    <div class="collapsible" id="config-toggle">
+                        <span>⚙️ 沙箱配置</span>
+                        <span class="config-status" id="config-status">已保存</span>
+                    </div>
+                    <div class="collapsible-content" id="config-content">
+
+
+
+
+                        <div class="config-group">
+                            <p class="config-note">
+                                沙箱配置已简化，错误信息默认详细显示。
+                                如需自定义安全规则，请通过代码配置。
+                            </p>
+                        </div>
+
+                        <div class="config-group">
+                            <button class="btn btn-sm btn-secondary" id="reset-config-btn">
+                                <span>🔄</span>
+                                重置为默认配置
+                            </button>
+                            <button class="btn btn-sm btn-secondary" id="export-config-btn">
+                                <span>📤</span>
+                                导出配置
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="status-bar">
+                <span id="editor-status">准备就绪 - 选择预设脚本或编写自定义代码</span>
+            </div>
+        </div>
+
+        <!-- 分隔器 -->
+        <div class="splitter" id="splitter"></div>
+
+        <!-- 右侧面板 - 执行结果和状态显示区域 -->
+        <div class="panel">
+            <div class="panel-header">
+                <span>📊 执行结果</span>
+                <div class="toolbar">
+                    <button class="btn btn-sm btn-secondary" id="copy-output-btn">
+                        <span>📋</span>
+                        复制输出
+                    </button>
+                    <button class="btn btn-sm btn-secondary" id="save-output-btn">
+                        <span>💾</span>
+                        保存日志
+                    </button>
+                </div>
+            </div>
+
+            <div class="panel-content">
+                <!-- 沙箱状态指示器 -->
+                <div class="status-indicator">
+                    <span class="status-badge status-idle" id="sandbox-status">空闲</span>
+                    <span class="execution-time" id="execution-timer">执行时间: 0ms</span>
+                    <span class="execution-time" id="sandbox-info">沙箱已就绪</span>
+                    <!-- 新增：执行状态指示器 -->
+                    <div class="execution-status" id="execution-status">
+                        <span class="status-icon" id="status-icon">⏹️</span>
+                        <span class="status-text" id="status-text">已停止</span>
+                        <div class="status-progress" id="status-progress" style="display: none;">
+                            <div class="progress-bar" id="progress-bar"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 输出显示区域 -->
+                <div class="output-container">
+                    <div class="output-content" id="output-content">
+                        <div class="output-line output-normal">
+                            <span class="output-timestamp">[00:00:00.000]</span>
+                            <span>🎯 沙箱测试器已就绪，等待脚本执行...</span>
+                        </div>
+                        <div class="output-line output-debug">
+                            <span class="output-timestamp">[00:00:00.001]</span>
+                            <span>🔧 提示：选择预设脚本或在编辑器中编写自定义代码</span>
+                        </div>
+                        <div class="output-line output-debug">
+                            <span class="output-timestamp">[00:00:00.002]</span>
+                            <span>📚 支持的功能：变量声明、函数调用、异步操作、错误处理</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="status-bar">
+                <span id="output-status">输出区域 - 等待脚本执行结果</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 全局变量
+        let monacoEditor = null;
+        let sandboxInstance = null;
+        let executionStartTime = 0;
+        let outputLineCount = 0;
+        let currentTab = 'main';
+        let tabContents = new Map();
+        let instanceCounter = 0;
+        const MAX_OUTPUT_LINES = 1000;
+
+        // 执行状态管理
+        let executionState = {
+            isRunning: false,
+            isPaused: false,
+            canPause: false,
+            canStop: false,
+            currentScript: null,
+            currentExecutionName: null, // 当前执行实例的名称
+            startTime: null,
+            pauseTime: null,
+            totalPausedTime: 0
+        };
+
+        // 初始化状态标志
+        let isMonacoEditorReady = false;
+        let isSandboxReady = false;
+        let isAppFullyInitialized = false;
+
+        // 初始化标签页内容
+        tabContents.set('main', {
+            title: '主脚本',
+            icon: '📝',
+            readonly: false,
+            content: '// 在这里编写您的 JavaScript 代码\n// 支持现代 JavaScript 语法和异步操作\n\nconsole.log("Hello, Sandbox!");',
+            modified: false
+        });
+
+        // 工具函数
+        function formatTimestamp() {
+            const now = new Date();
+            return `[${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}.${now.getMilliseconds().toString().padStart(3, '0')}]`;
+        }
+
+        // 导入 JsValidator
+        let JsValidator = null;
+
+        // 尝试从 UMD 模块导入
+        if (typeof AIForgeParser !== 'undefined' && AIForgeParser.JsValidator) {
+            JsValidator = AIForgeParser.JsValidator;
+        }
+
+        // 获取错误信息的辅助函数
+        function getErrorMessage(errorCode, name) {
+            switch (errorCode) {
+                case 'EMPTY':
+                    return '变量名不能为空';
+                case 'STARTS_WITH_NUMBER':
+                    return '变量名不能以数字开头';
+                case 'INVALID_FORMAT':
+                    return '变量名只能包含字母、数字、下划线(_)和美元符号($)';
+                case 'RESERVED_WORD':
+                    return `"${name}" 是 JavaScript 保留字，不能用作变量名`;
+                default:
+                    return '无效的变量名';
+            }
+        }
+
+        function showToast(message, type = 'info', duration = 3000) {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.animation = 'slideOut 0.3s ease forwards';
+                setTimeout(() => {
+                    if (container.contains(toast)) {
+                        container.removeChild(toast);
+                    }
+                }, 300);
+            }, duration);
+        }
+
+        function addOutputLine(content, type = 'normal') {
+            const outputContent = document.getElementById('output-content');
+            const line = document.createElement('div');
+            line.className = `output-line output-${type}`;
+
+            const timestamp = document.createElement('span');
+            timestamp.className = 'output-timestamp';
+            timestamp.textContent = formatTimestamp();
+
+            const text = document.createElement('span');
+            text.textContent = content;
+
+            line.appendChild(timestamp);
+            line.appendChild(text);
+            outputContent.appendChild(line);
+
+            // 限制输出行数
+            outputLineCount++;
+            if (outputLineCount > MAX_OUTPUT_LINES) {
+                const firstLine = outputContent.firstChild;
+                if (firstLine) {
+                    outputContent.removeChild(firstLine);
+                    outputLineCount--;
+                }
+            }
+
+            // 自动滚动到底部
+            outputContent.scrollTop = outputContent.scrollHeight;
+        }
+
+        function clearOutput() {
+            const outputContent = document.getElementById('output-content');
+            outputContent.innerHTML = '';
+            outputLineCount = 0;
+            addOutputLine('🗑️ 输出已清空', 'debug');
+        }
+
+        function updateExecutionTimer(startTime) {
+            const timer = document.getElementById('execution-timer');
+            const elapsed = Date.now() - startTime;
+            timer.textContent = `执行时间: ${elapsed}ms`;
+        }
+
+        function updateSandboxStatus(status, info = '') {
+            const statusElement = document.getElementById('sandbox-status');
+            const infoElement = document.getElementById('sandbox-info');
+
+            statusElement.className = `status-badge status-${status}`;
+            statusElement.textContent = status === 'idle' ? '空闲' :
+                status === 'running' ? '运行中' :
+                    status === 'error' ? '错误' :
+                        status === 'timeout' ? '超时' : status;
+
+            if (info) {
+                infoElement.textContent = info;
+            }
+        }
+
+        function updateEditorStatus(message) {
+            document.getElementById('editor-status').textContent = message;
+        }
+
+        // 执行状态管理函数
+        function updateExecutionStatus(status, info = '') {
+            const statusIcon = document.getElementById('status-icon');
+            const statusText = document.getElementById('status-text');
+            const statusProgress = document.getElementById('status-progress');
+            const progressBar = document.getElementById('progress-bar');
+            const executionStatusEl = document.getElementById('execution-status');
+
+            // 移除所有状态类
+            executionStatusEl.classList.remove('running', 'paused', 'stopped');
+
+            switch (status) {
+                case 'running':
+                    statusIcon.textContent = '▶️';
+                    statusText.textContent = '运行中';
+                    executionStatusEl.classList.add('running');
+                    statusProgress.style.display = 'block';
+                    progressBar.style.width = '100%';
+                    break;
+                case 'paused':
+                    statusIcon.textContent = '⏸️';
+                    statusText.textContent = '已暂停';
+                    executionStatusEl.classList.add('paused');
+                    statusProgress.style.display = 'block';
+                    progressBar.style.width = '50%';
+                    break;
+                case 'stopped':
+                    statusIcon.textContent = '⏹️';
+                    statusText.textContent = '已停止';
+                    executionStatusEl.classList.add('stopped');
+                    statusProgress.style.display = 'none';
+                    progressBar.style.width = '0%';
+                    break;
+                default:
+                    statusIcon.textContent = '⏹️';
+                    statusText.textContent = '就绪';
+                    statusProgress.style.display = 'none';
+                    progressBar.style.width = '0%';
+            }
+
+            if (info) {
+                addOutputLine(`🎛️ 执行状态: ${statusText.textContent} - ${info}`, 'debug');
+            }
+        }
+
+        function updateMediaControls() {
+            const runBtn = document.getElementById('run-script-btn');
+            const pauseBtn = document.getElementById('pause-script-btn');
+            const stopBtn = document.getElementById('stop-script-btn');
+
+            // 移除所有活动状态
+            runBtn.classList.remove('active', 'paused');
+            pauseBtn.classList.remove('active', 'paused');
+            stopBtn.classList.remove('active');
+
+            if (executionState.isRunning) {
+                if (executionState.isPaused) {
+                    // 暂停状态
+                    runBtn.style.display = 'inline-flex';
+                    pauseBtn.style.display = 'none';
+                    stopBtn.style.display = 'inline-flex';
+                    runBtn.classList.add('paused');
+                    runBtn.querySelector('.btn-text').textContent = '继续';
+                    runBtn.querySelector('.btn-icon').textContent = '▶️';
+                    runBtn.disabled = false;
+                    runBtn.style.opacity = '1';
+                    stopBtn.disabled = false;
+                    stopBtn.style.opacity = '1';
+                } else {
+                    // 运行状态
+                    runBtn.style.display = 'none';
+                    pauseBtn.style.display = executionState.canPause ? 'inline-flex' : 'none';
+                    stopBtn.style.display = executionState.canStop ? 'inline-flex' : 'none';
+                    pauseBtn.classList.add('active');
+                    pauseBtn.disabled = !executionState.canPause;
+                    pauseBtn.style.opacity = executionState.canPause ? '1' : '0.5';
+                    stopBtn.disabled = !executionState.canStop;
+                    stopBtn.style.opacity = executionState.canStop ? '1' : '0.5';
+                }
+            } else {
+                // 停止状态
+                runBtn.style.display = 'inline-flex';
+                pauseBtn.style.display = 'none';
+                stopBtn.style.display = 'none';
+                runBtn.querySelector('.btn-text').textContent = '运行';
+                runBtn.querySelector('.btn-icon').textContent = '▶️';
+
+                const isReady = isMonacoEditorReady && isSandboxReady;
+                runBtn.disabled = !isReady;
+                runBtn.style.opacity = isReady ? '1' : '0.5';
+                runBtn.title = isReady ? '运行脚本' : '等待环境初始化...';
+            }
+        }
+
+        // 管理按钮启用/禁用状态
+        function updateButtonStates() {
+            const addInstanceBtn = document.getElementById('add-instance-tab');
+            const presetSelector = document.getElementById('preset-selector');
+
+            // 只有当 Monaco Editor 准备好时才启用实例相关按钮
+            if (addInstanceBtn) {
+                addInstanceBtn.disabled = !isMonacoEditorReady;
+                addInstanceBtn.style.opacity = isMonacoEditorReady ? '1' : '0.5';
+                addInstanceBtn.style.cursor = isMonacoEditorReady ? 'pointer' : 'not-allowed';
+                addInstanceBtn.title = isMonacoEditorReady ? '添加实例' : '等待编辑器初始化...';
+            }
+
+            // 预设选择器需要编辑器准备好
+            if (presetSelector) {
+                presetSelector.disabled = !isMonacoEditorReady;
+                presetSelector.style.opacity = isMonacoEditorReady ? '1' : '0.5';
+
+                // 恢复预设选择器的选项
+                if (isMonacoEditorReady && presetSelector.options[0].value === '') {
+                    presetSelector.options[0].text = '选择预设脚本...';
+                }
+            }
+
+            // 更新媒体控制按钮
+            updateMediaControls();
+        }
+
+        // 检查并更新完整初始化状态
+        function checkFullInitialization() {
+            const wasFullyInitialized = isAppFullyInitialized;
+            isAppFullyInitialized = isMonacoEditorReady && isSandboxReady;
+
+            if (isAppFullyInitialized && !wasFullyInitialized) {
+                addOutputLine('🎉 所有组件初始化完成，可以开始使用', 'success');
+                showToast('环境已就绪，可以开始编码！', 'success');
+            }
+
+            updateButtonStates();
+        }
+
+
+
+        // 预设脚本加载
+        async function loadPresetScript(presetName) {
+            try {
+                const response = await fetch(`./assets/template/sandbox-tester/${presetName}.js`);
+                if (!response.ok) {
+                    throw new Error(`无法加载预设脚本: ${response.status}`);
+                }
+                const content = await response.text();
+
+                if (monacoEditor) {
+                    monacoEditor.setValue(content);
+                    tabContents.get(currentTab).content = content;
+                    tabContents.get(currentTab).modified = true;
+                }
+
+                showToast(`已加载预设脚本: ${presetName}`, 'success');
+                addOutputLine(`📋 已加载预设脚本: ${presetName}`, 'debug');
+
+                // 自动加载相关的instance文件
+                await loadRelatedInstances(presetName);
+
+            } catch (error) {
+                showToast(`加载预设脚本失败: ${error.message}`, 'error');
+                addOutputLine(`❌ 加载预设脚本失败: ${error.message}`, 'error');
+            }
+        }
+
+        // 加载相关的instance文件
+        async function loadRelatedInstances(templateName) {
+            try {
+                // 加载instance配置
+                const configResponse = await fetch('./assets/template/sandbox-tester/instances/index.json');
+                if (!configResponse.ok) {
+                    addOutputLine('📝 未找到instance配置文件，跳过自动加载', 'debug');
+                    return;
+                }
+
+                const instanceConfig = await configResponse.json();
+
+                if (!instanceConfig.autoLoad.enabled) {
+                    addOutputLine('📝 instance自动加载已禁用', 'debug');
+                    return;
+                }
+
+                const templateInstances = instanceConfig.templates[templateName];
+                if (!templateInstances || templateInstances.instances.length === 0) {
+                    addOutputLine(`📝 模板 ${templateName} 没有推荐的instance`, 'debug');
+                    return;
+                }
+
+                addOutputLine(`🔍 发现 ${templateInstances.instances.length} 个推荐instance，开始加载...`, 'info');
+
+                // 加载每个推荐的instance
+                for (const instanceName of templateInstances.instances) {
+                    await loadInstanceFile(instanceName, instanceConfig.instances[instanceName]);
+                }
+
+                // 重新生成注册代码
+                autoGenerateInstanceRegistry();
+
+                showToast(`已自动加载 ${templateInstances.instances.length} 个相关实例`, 'success');
+
+            } catch (error) {
+                addOutputLine(`❌ 加载相关实例失败: ${error.message}`, 'error');
+                console.error('加载实例错误:', error);
+            }
+        }
+
+        // 加载单个instance文件
+        async function loadInstanceFile(instanceName, instanceInfo) {
+            try {
+                const response = await fetch(`./assets/template/sandbox-tester/instances/${instanceInfo.file}`);
+                if (!response.ok) {
+                    throw new Error(`无法加载实例文件: ${response.status}`);
+                }
+
+                const content = await response.text();
+
+                // 检查实例名称是否包含中文字符
+                if (/[\u4e00-\u9fff]/.test(instanceName)) {
+                    addOutputLine(`❌ 跳过加载实例 "${instanceInfo.name}"：实例名称包含中文字符`, 'error');
+                    addOutputLine(`💡 请确保配置文件中的实例名称使用英文，如: realtimeProcessor, dataMonitor 等`, 'info');
+                    return;
+                }
+
+                // 创建instance标签页，使用英文实例名称作为标题
+                const instanceId = `instance-${instanceName}`;
+                const instanceTab = {
+                    title: `${instanceName}.js`,  // 使用英文实例名称而不是中文显示名称
+                    icon: '🧩',
+                    readonly: false,
+                    content: content,
+                    modified: false,
+                    isAutoLoaded: true,
+                    instanceInfo: instanceInfo
+                };
+
+                // 检查是否已存在同名标签页
+                if (tabContents.has(instanceId)) {
+                    addOutputLine(`⚠️ 实例 ${instanceInfo.name} 已存在，跳过创建`, 'debug');
+                    return;
+                }
+
+                tabContents.set(instanceId, instanceTab);
+                addTabToUI(instanceId, instanceTab);
+
+            // 添加到实例列表
+            addInstanceToList(instanceId, instanceInfo.name, instanceInfo.className);
+
+            addOutputLine(`✅ 已加载实例: ${instanceInfo.name} (${instanceInfo.description})`, 'success');
+
+            // 不再自动向主脚本插入实例使用示例，避免干扰用户脚本内容
+
+            } catch (error) {
+                addOutputLine(`❌ 加载实例 ${instanceName} 失败: ${error.message}`, 'error');
+                throw error;
+            }
+        }
+
+        // 手动加载实例库
+        async function loadInstanceLibrary() {
+            try {
+                // 加载instance配置
+                const configResponse = await fetch('./assets/template/sandbox-tester/instances/index.json');
+                if (!configResponse.ok) {
+                    throw new Error('无法加载实例库配置');
+                }
+
+                const instanceConfig = await configResponse.json();
+                const instances = instanceConfig.instances;
+                const instanceNames = Object.keys(instances);
+
+                if (instanceNames.length === 0) {
+                    showToast('实例库为空', 'info');
+                    return;
+                }
+
+                // 显示实例选择对话框
+                const selectedInstances = await showInstanceSelectionDialog(instances);
+
+                if (selectedInstances.length === 0) {
+                    showToast('未选择任何实例', 'info');
+                    return;
+                }
+
+                addOutputLine(`🔍 开始加载 ${selectedInstances.length} 个选中的实例...`, 'info');
+
+                // 加载选中的实例
+                for (const instanceName of selectedInstances) {
+                    await loadInstanceFile(instanceName, instances[instanceName]);
+                }
+
+                // 重新生成注册代码
+                autoGenerateInstanceRegistry();
+
+                showToast(`已成功加载 ${selectedInstances.length} 个实例`, 'success');
+
+            } catch (error) {
+                showToast(`加载实例库失败: ${error.message}`, 'error');
+                addOutputLine(`❌ 加载实例库失败: ${error.message}`, 'error');
+            }
+        }
+
+        // 显示实例选择对话框
+        async function showInstanceSelectionDialog(instances) {
+            return new Promise((resolve) => {
+                const instanceNames = Object.keys(instances);
+                const selectedInstances = [];
+
+                // 创建简单的选择界面
+                const message = `可用实例 (${instanceNames.length} 个):\n\n` +
+                    instanceNames.map((name, index) => {
+                        const info = instances[name];
+                        return `${index + 1}. ${info.name}\n   ${info.description}\n   类别: ${info.category}`;
+                    }).join('\n\n') +
+                    '\n\n请输入要加载的实例编号 (用逗号分隔，如: 1,2)，或输入 "all" 加载全部:';
+
+                const input = prompt(message);
+
+                if (!input) {
+                    resolve([]);
+                    return;
+                }
+
+                if (input.toLowerCase() === 'all') {
+                    resolve(instanceNames);
+                    return;
+                }
+
+                // 解析输入的编号
+                const indices = input.split(',').map(s => parseInt(s.trim()) - 1);
+                for (const index of indices) {
+                    if (index >= 0 && index < instanceNames.length) {
+                        selectedInstances.push(instanceNames[index]);
+                    }
+                }
+
+                resolve(selectedInstances);
+            });
+        }
+
+        // 刷新实例列表
+        function refreshInstanceList() {
+            addOutputLine('🔄 刷新实例列表...', 'debug');
+
+            // 重新生成注册代码
+            autoGenerateInstanceRegistry();
+
+            showToast('实例列表已刷新', 'success');
+        }
+
+
+
+        // 标签页管理
+        function addTabToUI(tabId, tabData) {
+            const tabsHeader = document.getElementById('tabs-header');
+            const addButton = document.getElementById('add-instance-tab');
+
+            const tab = document.createElement('div');
+            tab.className = 'tab';
+            tab.dataset.tab = tabId;
+            tab.innerHTML = `
+                <span class="tab-icon">${tabData.icon}</span>
+                <span class="tab-title">${tabData.title}</span>
+                <span class="tab-close" onclick="closeTab('${tabId}', event)">×</span>
+            `;
+
+            tab.addEventListener('click', (e) => {
+                if (!e.target.classList.contains('tab-close')) {
+                    switchTab(tabId);
+                }
+            });
+
+            // 根据标签页类型决定插入位置
+            insertTabInCorrectPosition(tabsHeader, tab, tabId, addButton);
+        }
+
+        // 在正确位置插入标签页
+        function insertTabInCorrectPosition(tabsHeader, tab, tabId, addButton) {
+            if (tabId === 'registry') {
+                // registry.js 应该紧跟在主脚本后面
+                const mainTab = tabsHeader.querySelector('[data-tab="main"]');
+                if (mainTab) {
+                    // 直接插入到主脚本的下一个位置
+                    if (mainTab.nextSibling) {
+                        tabsHeader.insertBefore(tab, mainTab.nextSibling);
+                    } else {
+                        tabsHeader.appendChild(tab);
+                    }
+                } else {
+                    // 如果找不到主脚本，插入到 + 按钮前面
+                    tabsHeader.insertBefore(tab, addButton);
+                }
+            } else if (tabId.startsWith('instance-')) {
+                // 实例标签页应该在 registry.js 右边，+ 按钮左边
+                const registryTab = tabsHeader.querySelector('[data-tab="registry"]');
+                if (registryTab) {
+                    // 找到所有现有的实例标签页，插入到最后一个实例标签页后面
+                    const instanceTabs = Array.from(tabsHeader.querySelectorAll('[data-tab^="instance-"]'));
+                    if (instanceTabs.length > 0) {
+                        const lastInstanceTab = instanceTabs[instanceTabs.length - 1];
+                        if (lastInstanceTab.nextSibling) {
+                            tabsHeader.insertBefore(tab, lastInstanceTab.nextSibling);
+                        } else {
+                            tabsHeader.insertBefore(tab, addButton);
+                        }
+                    } else {
+                        // 如果没有其他实例标签页，插入到 registry 后面
+                        if (registryTab.nextSibling) {
+                            tabsHeader.insertBefore(tab, registryTab.nextSibling);
+                        } else {
+                            tabsHeader.insertBefore(tab, addButton);
+                        }
+                    }
+                } else {
+                    // 如果没有 registry 标签页，插入到 + 按钮前面
+                    tabsHeader.insertBefore(tab, addButton);
+                }
+            } else {
+                // 其他标签页插入到 + 按钮前面
+                tabsHeader.insertBefore(tab, addButton);
+            }
+        }
+
+        // 重新排列所有标签页到正确位置
+        function reorderAllTabs() {
+            const tabsHeader = document.getElementById('tabs-header');
+            const addButton = document.getElementById('add-instance-tab');
+
+            // 获取所有标签页（除了主脚本和 + 按钮）
+            const allTabs = Array.from(tabsHeader.querySelectorAll('.tab:not([data-tab="main"])'));
+            const mainTab = tabsHeader.querySelector('[data-tab="main"]');
+
+            // 分类标签页
+            const registryTab = allTabs.find(tab => tab.dataset.tab === 'registry');
+            const instanceTabs = allTabs.filter(tab => tab.dataset.tab.startsWith('instance-'));
+            const otherTabs = allTabs.filter(tab =>
+                tab.dataset.tab !== 'registry' &&
+                !tab.dataset.tab.startsWith('instance-')
+            );
+
+            // 移除所有非主脚本标签页
+            allTabs.forEach(tab => tab.remove());
+
+            // 按正确顺序重新插入
+            let insertPosition = mainTab.nextSibling;
+
+            // 1. 插入 registry 标签页
+            if (registryTab) {
+                tabsHeader.insertBefore(registryTab, insertPosition);
+                insertPosition = registryTab.nextSibling;
+            }
+
+            // 2. 插入实例标签页
+            instanceTabs.forEach(tab => {
+                tabsHeader.insertBefore(tab, insertPosition);
+                insertPosition = tab.nextSibling;
+            });
+
+            // 3. 插入其他标签页
+            otherTabs.forEach(tab => {
+                tabsHeader.insertBefore(tab, addButton);
+            });
+
+            addOutputLine('📋 标签页顺序已重新排列', 'debug');
+        }
+
+        function switchTab(tabId) {
+            // 保存当前标签页内容
+            if (monacoEditor && currentTab) {
+                const currentTabData = tabContents.get(currentTab);
+                if (currentTabData) {
+                    currentTabData.content = monacoEditor.getValue();
+                }
+            }
+
+            // 切换到新标签页
+            currentTab = tabId;
+            const tabData = tabContents.get(tabId);
+
+            if (tabData && monacoEditor) {
+                monacoEditor.setValue(tabData.content);
+                monacoEditor.updateOptions({ readOnly: tabData.readonly });
+            }
+
+            // 更新UI
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.remove('active');
+            });
+
+            const activeTab = document.querySelector(`[data-tab="${tabId}"]`);
+            if (activeTab) {
+                activeTab.classList.add('active');
+            }
+
+            updateEditorStatus(`当前编辑: ${tabData ? tabData.title : '未知'}`);
+        }
+
+        function closeTab(tabId, event) {
+            event.stopPropagation();
+
+            if (tabId === 'main') {
+                showToast('主脚本标签页不能关闭', 'warning');
+                return;
+            }
+
+            // 删除标签页数据
+            tabContents.delete(tabId);
+
+            // 删除UI元素
+            const tab = document.querySelector(`[data-tab="${tabId}"]`);
+            if (tab) {
+                tab.remove();
+            }
+
+            // 如果关闭的是实例标签页，同步删除下方实例列表中的对应项目
+            if (tabId.startsWith('instance-')) {
+                const instanceItem = document.querySelector(`[data-instance="${tabId}"]`);
+                if (instanceItem) {
+                    instanceItem.remove();
+                    addOutputLine(`🗑️ 已从实例列表中删除: ${tabId}`, 'debug');
+                }
+
+                // 检查是否还有其他实例，如果没有则显示空状态
+                const instanceList = document.getElementById('instance-list');
+                const remainingInstances = instanceList.querySelectorAll('.instance-item:not(.empty-state)');
+
+                if (remainingInstances.length === 0) {
+                    // 删除可能存在的旧空状态
+                    const oldEmptyState = instanceList.querySelector('.empty-state');
+                    if (oldEmptyState) {
+                        oldEmptyState.remove();
+                    }
+
+                    // 添加新的空状态
+                    const emptyState = document.createElement('div');
+                    emptyState.className = 'instance-item empty-state';
+                    emptyState.innerHTML = `
+                        <div class="instance-info">
+                            <div class="instance-name">暂无实例</div>
+                            <div class="instance-type">使用标签页上的 + 按钮创建实例，注册代码将自动生成</div>
+                        </div>
+                    `;
+                    instanceList.appendChild(emptyState);
+                }
+
+                // 重新生成注册代码
+                autoGenerateInstanceRegistry();
+            }
+
+            // 如果关闭的是当前标签页，切换到主脚本
+            if (currentTab === tabId) {
+                switchTab('main');
+            }
+        }
+
+        // 生成包含 JSDoc 的实例代码
+        function generateInstanceCodeWithJSDoc(name, className) {
+            const jsDocDescription = generateJSDocForInstanceClass(name, className);
+
+            return `// ${name} 实例类型
+// 自定义实例实现，兼容 InstanceInvoker
+
+class ${className} {
+    constructor(config = {}) {
+        this.config = config;
+        this.name = '${name}';
+    }
+
+    // 示例方法：处理数据
+    async process(input) {
+        console.log(\`\${this.name} 实例处理输入:\`, input);
+
+        // 模拟异步处理
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        return {
+            processed: true,
+            input: input,
+            timestamp: new Date().toISOString(),
+            instanceName: this.name
+        };
+    }
+
+    // 示例方法：验证数据
+    validate(data) {
+        console.log(\`\${this.name} 实例验证数据:\`, data);
+
+        if (!data || typeof data !== 'object') {
+            return { valid: false, error: '数据必须是对象' };
+        }
+
+        return { valid: true, data: data };
+    }
+
+    // 示例方法：获取状态
+    getStatus() {
+        return {
+            name: this.name,
+            config: this.config,
+            ready: true,
+            timestamp: new Date().toISOString()
+        };
+    }
+
+    // 静态方法：获取类的 JSDoc 接口描述
+    static getJSDocDescription() {
+        return ${className}.JSDOC_DESCRIPTION;
+    }
+}
+
+// 静态变量：存储 JSDoc 接口描述
+${className}.JSDOC_DESCRIPTION = \`${jsDocDescription}\`;
+
+// 注册到沙箱环境
+if (typeof window !== 'undefined') {
+    window.${className} = ${className};
+    console.log('实例已创建:', '${name}');
+}`;
+        }
+
+        // 为实例类生成 JSDoc 描述
+        function generateJSDocForInstanceClass(name, className) {
+            // 根据类名生成对应的 JSDoc 描述
+            if (className.toLowerCase().includes('calculator')) {
+                return generateCalculatorJSDocForClass();
+            } else if (className.toLowerCase().includes('processor')) {
+                return generateProcessorJSDocForClass();
+            } else {
+                return generateGenericJSDocForClass(name, className);
+            }
+        }
+
+        // Calculator 类的 JSDoc 描述
+        function generateCalculatorJSDocForClass() {
+            return `/**
+ * 加法计算
+ * @param {number} a - 第一个数字
+ * @param {number} b - 第二个数字
+ * @returns {number} 计算结果
+ * @public
+ * @calculation
+ */
+add(params) { }
+
+/**
+ * 乘法计算
+ * @param {number} a - 第一个数字
+ * @param {number} b - 第二个数字
+ * @returns {number} 计算结果
+ * @public
+ * @calculation
+ */
+multiply(params) { }
+
+/**
+ * 异步计算
+ * @param {string} operation - 操作类型（power, sqrt等）
+ * @param {number} a - 第一个数字
+ * @param {number} b - 第二个数字（可选）
+ * @returns {Promise<number>} 计算结果
+ * @async
+ * @public
+ * @calculation
+ */
+asyncCalculate(params) { }
+
+/**
+ * 获取计算历史
+ * @returns {Array} 历史记录数组
+ * @public
+ * @history
+ */
+getHistory(params) { }
+
+/**
+ * 获取实例状态
+ * @returns {Object} 状态信息
+ * @public
+ * @status
+ */
+getStatus(params) { }`;
+        }
+
+        // Processor 类的 JSDoc 描述
+        function generateProcessorJSDocForClass() {
+            return `/**
+ * 处理数组数据
+ * @param {Array<number>} data - 要处理的数字数组
+ * @returns {Object} 处理结果，包含统计信息
+ * @public
+ * @data-processing
+ */
+processArray(params) { }
+
+/**
+ * 异步数据验证
+ * @param {Array} data - 要验证的数据
+ * @returns {Promise<Object>} 验证结果
+ * @async
+ * @public
+ * @validation
+ */
+validateData(params) { }
+
+/**
+ * 获取处理统计
+ * @returns {Object} 统计信息
+ * @public
+ * @statistics
+ */
+getStats(params) { }
+
+/**
+ * 获取实例状态
+ * @returns {Object} 状态信息
+ * @public
+ * @status
+ */
+getStatus(params) { }`;
+        }
+
+        // 通用 JSDoc 描述
+        function generateGenericJSDocForClass(name, className) {
+            return `/**
+ * 处理数据
+ * @param {*} input - 输入数据
+ * @returns {Promise<Object>} 处理结果
+ * @async
+ * @public
+ * @processing
+ */
+process(params) { }
+
+/**
+ * 验证数据
+ * @param {*} data - 要验证的数据
+ * @returns {Object} 验证结果
+ * @public
+ * @validation
+ */
+validate(params) { }
+
+/**
+ * 获取实例状态
+ * @returns {Object} ${name} 实例的状态信息
+ * @public
+ * @status
+ */
+getStatus(params) { }`;
+        }
+
+        function addNewInstance() {
+            // 检查编辑器是否已准备好
+            if (!isMonacoEditorReady) {
+                showToast('请等待编辑器初始化完成', 'warning');
+                addOutputLine('⚠️ 编辑器尚未初始化完成，无法创建实例', 'warning');
+                return;
+            }
+
+            const name = prompt('请输入实例名称:');
+            if (!name || !name.trim()) return;
+
+            // 验证实例名称是否为合法的 JavaScript 变量名
+            const validationResult = JsValidator.validateVariableName(name.trim());
+            if (!validationResult.isValid) {
+                const errorMessage = getErrorMessage(validationResult.errorCode, name.trim());
+                showToast('❌ 实例名称必须是合法的 JavaScript 变量名', 'error');
+                addOutputLine(`❌ ${errorMessage}`, 'error');
+                addOutputLine('📋 变量名规则：', 'info');
+                addOutputLine('   • 只能包含字母、数字、下划线(_)和美元符号($)', 'info');
+                addOutputLine('   • 不能以数字开头', 'info');
+                addOutputLine('   • 不能是 JavaScript 保留字', 'info');
+                addOutputLine('💡 建议使用英文名称，如: dataProcessor, calculator, monitor 等', 'info');
+                return;
+            }
+
+            const instanceId = `instance-${++instanceCounter}`;
+            const className = name.charAt(0).toUpperCase() + name.slice(1) + 'Instance';
+            const instanceTab = {
+                title: `${name}.js`,
+                icon: '🧩',
+                readonly: false,
+                content: generateInstanceCodeWithJSDoc(name, className),
+                modified: true
+            };
+
+            tabContents.set(instanceId, instanceTab);
+            addTabToUI(instanceId, instanceTab);
+            switchTab(instanceId);
+
+            // 添加到实例列表
+            addInstanceToList(instanceId, name, className);
+
+            // 不再自动向主脚本插入实例使用示例，避免干扰用户脚本内容
+
+            // 自动生成注册代码
+            autoGenerateInstanceRegistry();
+
+            showToast(`已创建实例: ${name}`, 'success');
+            addOutputLine(`🧩 已创建实例模板: ${name}`, 'debug');
+        }
+
+        // 添加实例到列表
+        function addInstanceToList(instanceId, name, className) {
+            const instanceList = document.getElementById('instance-list');
+
+            // 移除空状态提示
+            const emptyState = instanceList.querySelector('.empty-state');
+            if (emptyState) {
+                emptyState.remove();
+            }
+
+            // 创建实例项
+            const instanceItem = document.createElement('div');
+            instanceItem.className = 'instance-item';
+            instanceItem.dataset.instance = instanceId;
+            instanceItem.innerHTML = `
+                <div class="instance-info">
+                    <div class="instance-name">${name}</div>
+                    <div class="instance-type">${className}</div>
+                </div>
+                <div class="instance-actions">
+                    <button class="btn btn-sm" onclick="switchToInstance('${instanceId}')">编辑</button>
+                    <button class="btn btn-sm btn-danger" onclick="removeInstance('${instanceId}')">删除</button>
+                </div>
+            `;
+
+            instanceList.appendChild(instanceItem);
+        }
+
+        // 切换到实例标签页
+        function switchToInstance(instanceId) {
+            if (tabContents.has(instanceId)) {
+                switchTab(instanceId);
+            } else {
+                showToast('实例标签页不存在', 'warning');
+            }
+        }
+
+        // 删除实例
+        function removeInstance(instanceId) {
+            if (confirm('确定要删除这个实例吗？')) {
+                // 删除标签页
+                closeTab(instanceId, { stopPropagation: () => { } });
+
+                // 删除列表项
+                const instanceItem = document.querySelector(`[data-instance="${instanceId}"]`);
+                if (instanceItem) {
+                    instanceItem.remove();
+                }
+
+                // 如果没有实例了，显示空状态
+                const instanceList = document.getElementById('instance-list');
+                if (instanceList.children.length === 0) {
+                    const emptyState = document.createElement('div');
+                    emptyState.className = 'instance-item empty-state';
+                    emptyState.innerHTML = `
+                        <div class="instance-info">
+                            <div class="instance-name">暂无实例</div>
+                            <div class="instance-type">使用标签页上的 + 按钮创建实例，注册代码将自动生成</div>
+                        </div>
+                    `;
+                    instanceList.appendChild(emptyState);
+                }
+
+                // 自动更新注册代码
+                autoGenerateInstanceRegistry();
+
+                showToast('实例已删除', 'success');
+            }
+        }
+
+
+
+        // 执行实例定义代码（在浏览器环境中）
+        function executeInstanceDefinitions() {
+            // 执行所有实例定义代码（使用最新的标签页内容）
+            for (const [tabId, tabData] of tabContents.entries()) {
+                if (tabId.startsWith('instance-') && tabData.icon === '🧩') {
+                    try {
+                        // 获取最新的实例代码内容
+                        const latestContent = tabData.content;
+
+                        // 在浏览器环境中执行实例定义代码
+                        const func = new Function(latestContent);
+                        func();
+                        addOutputLine(`✅ 已执行最新实例定义: ${tabData.title}`, 'debug');
+                    } catch (error) {
+                        addOutputLine(`❌ 实例定义执行失败 ${tabData.title}: ${error.message}`, 'error');
+                        console.error(`实例定义执行错误详情:`, error);
+                    }
+                }
+            }
+        }
+
+        // 在执行主脚本前重新加载所有实例代码
+        async function reloadAllInstancesBeforeExecution() {
+            try {
+                // 1. 清理之前的实例注册
+                if (typeof window.instanceManager !== 'undefined' && window.instanceManager.cleanup) {
+                    window.instanceManager.cleanup();
+                    addOutputLine('🧹 已清理之前的实例注册', 'debug');
+                }
+
+                // 2. 重新生成注册代码（基于当前所有标签页的最新内容）
+                autoGenerateInstanceRegistry();
+
+                // 3. 等待一小段时间确保注册完成
+                await new Promise(resolve => setTimeout(resolve, 50));
+
+                addOutputLine('✅ 实例代码重新加载完成', 'debug');
+                return true;
+            } catch (error) {
+                addOutputLine(`❌ 重新加载实例代码失败: ${error.message}`, 'error');
+                return false;
+            }
+        }
+
+        // 执行注册代码（在浏览器环境中）
+        function executeRegistrationCode(registryCode) {
+            try {
+                // 在浏览器环境中执行注册代码
+                const func = new Function(registryCode);
+                func();
+                addOutputLine('✅ 最新实例注册代码已执行', 'debug');
+                return true;
+            } catch (error) {
+                addOutputLine(`❌ 注册代码执行失败: ${error.message}`, 'error');
+                console.error(`注册代码执行错误详情:`, error);
+                return false;
+            }
+        }
+
+        // 自动生成实例注册代码
+        function autoGenerateInstanceRegistry() {
+            // 🔄 首先保存当前编辑器中的内容到对应的标签页
+            if (monacoEditor && currentTab) {
+                const currentTabData = tabContents.get(currentTab);
+                if (currentTabData) {
+                    currentTabData.content = monacoEditor.getValue();
+                    addOutputLine(`💾 已保存当前标签页内容: ${currentTabData.title}`, 'debug');
+                }
+            }
+
+            // 收集所有实例信息（使用最新的标签页内容）
+            const instances = [];
+            for (const [tabId, tabData] of tabContents.entries()) {
+                if (tabId.startsWith('instance-') && tabData.icon === '🧩') {
+                    // 从标签页标题提取实例名称
+                    const instanceName = tabData.title.replace('.js', '');
+
+                    // 生成合法的 JavaScript 变量名，处理连字符等特殊字符
+                    const safeInstanceName = instanceName.replace(/-/g, '_').replace(/[^a-zA-Z0-9_$]/g, '');
+
+                    // 验证实例名称是否为合法的 JavaScript 变量名
+                    const validationResult = JsValidator.validateVariableName(safeInstanceName);
+                    if (!validationResult.isValid) {
+                        const errorMessage = getErrorMessage(validationResult.errorCode, safeInstanceName);
+                        addOutputLine(`⚠️ 跳过注册实例 "${instanceName}"：${errorMessage}`, 'warning');
+                        addOutputLine(`   变量名规则：只能包含字母、数字、下划线(_)和美元符号($)，不能以数字开头，不能是保留字`, 'info');
+                        continue;
+                    }
+
+                    // 如果有 instanceInfo，优先使用其中的 className
+                    let className;
+                    if (tabData.instanceInfo && tabData.instanceInfo.className) {
+                        className = tabData.instanceInfo.className;
+                    } else {
+                        className = safeInstanceName.charAt(0).toUpperCase() + safeInstanceName.slice(1) + 'Instance';
+                    }
+
+                    instances.push({
+                        name: safeInstanceName, // 使用安全的变量名
+                        className: className,
+                        config: {}
+                    });
+                }
+            }
+
+            // 生成注册代码
+            const registryCode = generateRegistrationCode(instances);
+
+            // 创建或更新注册代码标签页
+            const registryTabId = 'registry-code';
+            const registryTab = {
+                title: 'registry.js',
+                icon: '🔗',
+                readonly: false,
+                content: registryCode,
+                modified: true
+            };
+
+            // 如果已存在注册代码标签页，更新内容
+            if (tabContents.has(registryTabId)) {
+                tabContents.set(registryTabId, registryTab);
+                // 如果当前正在查看注册代码标签页，更新编辑器内容
+                if (currentTab === registryTabId && monacoEditor) {
+                    monacoEditor.setValue(registryCode);
+                }
+            } else if (instances.length > 0) {
+                // 只有当有实例时才创建标签页
+                tabContents.set(registryTabId, registryTab);
+                addTabToUI(registryTabId, registryTab);
+            }
+
+            // 执行实例定义和注册代码
+            if (instances.length > 0) {
+                addOutputLine(`🔗 已自动更新实例注册代码，包含 ${instances.length} 个实例`, 'debug');
+
+                // 先执行实例定义代码
+                executeInstanceDefinitions();
+
+                // 再执行注册代码
+                executeRegistrationCode(registryCode);
+            } else {
+                // 如果没有实例了，删除注册代码标签页
+                if (tabContents.has(registryTabId)) {
+                    closeTab(registryTabId, { stopPropagation: () => { } });
+                }
+
+                // 清理之前的实例管理器
+                if (typeof window.instanceManager !== 'undefined' && window.instanceManager.cleanup) {
+                    window.instanceManager.cleanup();
+                    addOutputLine('🧹 已清理实例注册', 'debug');
+                }
+
+                // 注意：不清理主脚本中的实例示例，保留用户可能的修改
+            }
+
+            // 确保标签页顺序正确：主脚本 -> registry.js -> 实例标签页 -> + 按钮
+            setTimeout(() => {
+                reorderAllTabs();
+            }, 50);
+        }
+
+        // 生成注册代码的具体实现
+        function generateRegistrationCode(instances) {
+            const lines = [
+                '// 自动生成的实例注册代码',
+                '// 此代码在浏览器环境中执行，用于注册实例到沙箱',
+                '',
+                '// 清理之前的实例注册（避免重复注册）',
+                'if (typeof window.instanceManager !== "undefined") {',
+                '    console.log("🔄 清理之前的实例注册...");',
+                '    if (window.instanceManager.cleanup) {',
+                '        window.instanceManager.cleanup();',
+                '    }',
+                '}',
+                '',
+                '// 实例管理器',
+                'window.instanceManager = (function() {',
+                '    console.log("📝 开始注册实例...");',
+                '    ',
+                '    // 实例存储',
+                '    const instances = {};',
+                '    const registeredToSandbox = new Set();',
+                ''
+            ];
+
+            // 为每个实例生成创建代码
+            instances.forEach(({ name, className, config }) => {
+                // 生成合法的 JavaScript 变量名，处理连字符等特殊字符
+                const safeName = name.replace(/-/g, '_').replace(/[^a-zA-Z0-9_$]/g, '');
+                const variableName = `${safeName}InstanceObj`;
+
+                lines.push(`    // 创建 ${name} 实例`);
+                lines.push(`    if (typeof ${className} !== 'undefined') {`);
+                lines.push(`        try {`);
+                lines.push(`            const ${variableName} = new ${className}(${JSON.stringify(config, null, 12)});`);
+                lines.push(`            instances['${safeName}'] = ${variableName};`);
+                lines.push(`            console.log('✅ ${name} 实例已创建');`);
+                lines.push(`        } catch (error) {`);
+                lines.push(`            console.error('❌ ${name} 实例创建失败:', error.message);`);
+                lines.push(`        }`);
+                lines.push(`    } else {`);
+                lines.push(`        console.error('❌ 未找到 ${className} 类定义');`);
+                lines.push(`    }`);
+                lines.push('');
+            });
+
+            // 添加注册到沙箱的函数
+            lines.push('    // 注册实例到沙箱的函数');
+            lines.push('    function registerToSandbox() {');
+            lines.push('        if (!sandboxInstance || !sandboxInstance.registerInstance) {');
+            lines.push('            console.warn("⚠️ 沙箱实例不可用，跳过注册");');
+            lines.push('            return false;');
+            lines.push('        }');
+            lines.push('        ');
+            lines.push('        console.log("🔗 开始注册实例到沙箱环境...");');
+            lines.push('        let successCount = 0;');
+            lines.push('        ');
+
+            instances.forEach(({ name, className }) => {
+                // 生成合法的 JavaScript 变量名，处理连字符等特殊字符
+                const safeName = name.replace(/-/g, '_').replace(/[^a-zA-Z0-9_$]/g, '');
+
+                lines.push(`        // 注册 ${name} 到沙箱`);
+                lines.push(`        if (instances['${safeName}']) {`);
+                lines.push(`            try {`);
+                lines.push(`                // 创建 InstanceInvoker 包装器`);
+                lines.push(`                const ${safeName}Invoker = new AIForgeSandbox.InstanceInvoker();`);
+                lines.push(`                ${safeName}Invoker.setInstance(instances['${safeName}']);`);
+                lines.push(`                `);
+                lines.push(`                // 设置接口描述信息`);
+                lines.push(`                if (typeof ${className} !== 'undefined' && ${className}.getJSDocDescription) {`);
+                lines.push(`                    const ${safeName}Description = ${className}.getJSDocDescription();`);
+                lines.push(`                    ${safeName}Invoker.updateClassDescription(${safeName}Description);`);
+                lines.push(`                    console.log('📋 ${name} 接口描述已设置');`);
+                lines.push(`                } else {`);
+                lines.push(`                    console.warn('⚠️ ${className} 未提供 JSDoc 描述');`);
+                lines.push(`                }`);
+                lines.push(`                `);
+                lines.push(`                // 注册 InstanceInvoker 到沙箱`);
+                lines.push(`                sandboxInstance.registerInstance('${safeName}', ${safeName}Invoker);`);
+                lines.push(`                registeredToSandbox.add('${safeName}');`);
+                lines.push(`                console.log('🎯 ${name} 已注册到沙箱');`);
+                lines.push(`                successCount++;`);
+                lines.push(`            } catch (error) {`);
+                lines.push(`                console.error('❌ ${name} 沙箱注册失败:', error.message);`);
+                lines.push(`            }`);
+                lines.push(`        }`);
+                lines.push('');
+            });
+
+            lines.push('        console.log(`🎉 沙箱集成完成，成功注册 ${successCount} 个实例`);');
+            lines.push('        return successCount > 0;');
+            lines.push('    }');
+            lines.push('    ');
+            lines.push('    // 清理函数');
+            lines.push('    function cleanup() {');
+            lines.push('        console.log("🧹 清理实例注册...");');
+            lines.push('        if (sandboxInstance && sandboxInstance.unregisterInstance) {');
+            lines.push('            registeredToSandbox.forEach(name => {');
+            lines.push('                try {');
+            lines.push('                    sandboxInstance.unregisterInstance(name);');
+            lines.push('                    console.log(`🗑️ ${name} 已从沙箱注销`);');
+            lines.push('                } catch (error) {');
+            lines.push('                    console.warn(`⚠️ ${name} 注销失败:`, error.message);');
+            lines.push('                }');
+            lines.push('            });');
+            lines.push('        }');
+            lines.push('        registeredToSandbox.clear();');
+            lines.push('        Object.keys(instances).forEach(key => delete instances[key]);');
+            lines.push('    }');
+            lines.push('    ');
+            lines.push('    // 立即尝试注册到沙箱');
+            lines.push('    const registered = registerToSandbox();');
+            lines.push('    ');
+            lines.push('    console.log("🎯 实例管理器初始化完成");');
+            lines.push('    console.log("📋 已创建实例:", Object.keys(instances));');
+            lines.push('    console.log("🔗 已注册到沙箱:", Array.from(registeredToSandbox));');
+            lines.push('    ');
+            lines.push('    // 返回管理接口');
+            lines.push('    return {');
+            lines.push('        instances,');
+            lines.push('        getInstance: (name) => {');
+            lines.push('            const safeName = name.replace(/-/g, "_").replace(/[^a-zA-Z0-9_$]/g, "");');
+            lines.push('            return instances[safeName];');
+            lines.push('        },');
+            lines.push('        listInstances: () => Object.keys(instances),');
+            lines.push('        hasInstance: (name) => {');
+            lines.push('            const safeName = name.replace(/-/g, "_").replace(/[^a-zA-Z0-9_$]/g, "");');
+            lines.push('            return safeName in instances;');
+            lines.push('        },');
+            lines.push('        registerToSandbox,');
+            lines.push('        cleanup,');
+            lines.push('        isRegisteredToSandbox: (name) => {');
+            lines.push('            const safeName = name.replace(/-/g, "_").replace(/[^a-zA-Z0-9_$]/g, "");');
+            lines.push('            return registeredToSandbox.has(safeName);');
+            lines.push('        }');
+            lines.push('    };');
+            lines.push('})();');
+            lines.push('');
+            lines.push('');
+            lines.push('// 如果沙箱还未初始化，等待沙箱初始化后再注册');
+            lines.push('if (typeof sandboxInstance === "undefined") {');
+            lines.push('    console.log("⏳ 等待沙箱初始化...");');
+            lines.push('}');
+            lines.push('');
+
+            return lines.join('\n');
+        }
+
+        // 配置管理
+        const CONFIG_STORAGE_KEY = 'sandbox-tester-config';
+
+        // 默认配置
+        const DEFAULT_CONFIG = {
+            // 沙箱配置现在只支持自定义安全规则
+        };
+
+        // 从本地存储加载配置
+        function loadConfigFromStorage() {
+            try {
+                const stored = localStorage.getItem(CONFIG_STORAGE_KEY);
+                if (stored) {
+                    const config = JSON.parse(stored);
+                    return { ...DEFAULT_CONFIG, ...config };
+                }
+            } catch (error) {
+                console.warn('加载配置失败，使用默认配置:', error);
+            }
+            return DEFAULT_CONFIG;
+        }
+
+        // 保存配置到本地存储
+        function saveConfigToStorage(config) {
+            try {
+                localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
+                addOutputLine('💾 配置已保存到本地存储', 'debug');
+            } catch (error) {
+                console.error('保存配置失败:', error);
+                addOutputLine('❌ 配置保存失败: ' + error.message, 'error');
+            }
+        }
+
+        // 应用配置到UI
+        function applyConfigToUI(config) {
+            // 当前没有可配置的UI选项
+        }
+
+        // 从UI获取当前配置
+        function getConfigFromUI() {
+            return {
+                // 当前没有可配置的选项
+            };
+        }
+
+        // 获取沙箱配置（转换为沙箱API格式）
+        function getSandboxConfig() {
+            return {
+                customSecurityRules: []
+            };
+        }
+
+        // 更新配置状态指示器
+        function updateConfigStatus(status) {
+            const statusElement = document.getElementById('config-status');
+            if (statusElement) {
+                statusElement.textContent = status;
+                let className = 'config-status ';
+                switch (status) {
+                    case '已保存':
+                        className += 'saved';
+                        break;
+                    case '已修改':
+                        className += 'modified';
+                        break;
+                    case '错误':
+                        className += 'error';
+                        break;
+                    default:
+                        className += 'saved';
+                }
+                statusElement.className = className;
+            }
+        }
+
+        // 标记配置为已修改
+        function markConfigAsModified() {
+            updateConfigStatus('已修改');
+        }
+
+        // 更新沙箱配置
+        function updateSandboxConfig() {
+            if (!sandboxInstance) {
+                addOutputLine('⚠️ 沙箱实例不存在，无法更新配置', 'warning');
+                updateConfigStatus('错误');
+                return false;
+            }
+
+            try {
+                const newConfig = getSandboxConfig();
+
+                // 检查沙箱是否支持配置更新
+                if (typeof sandboxInstance.updateOptions === 'function') {
+                    sandboxInstance.updateOptions(newConfig);
+                    addOutputLine('✅ 沙箱配置已更新', 'success');
+                    addOutputLine(`🔧 配置: 使用默认设置（详细错误已启用）`, 'debug');
+
+                    // 保存配置到本地存储
+                    const uiConfig = getConfigFromUI();
+                    saveConfigToStorage(uiConfig);
+                    updateConfigStatus('已保存');
+
+                    return true;
+                } else {
+                    // 如果不支持动态更新，重新创建沙箱实例
+                    addOutputLine('⚠️ 沙箱不支持动态配置更新，正在重新创建实例...', 'warning');
+                    const success = initializeSandbox();
+                    if (success) {
+                        const uiConfig = getConfigFromUI();
+                        saveConfigToStorage(uiConfig);
+                        updateConfigStatus('已保存');
+                    } else {
+                        updateConfigStatus('错误');
+                    }
+                    return success;
+                }
+            } catch (error) {
+                addOutputLine(`❌ 更新沙箱配置失败: ${error.message}`, 'error');
+                updateConfigStatus('错误');
+                return false;
+            }
+        }
+
+        // 重置配置为默认值
+        function resetConfigToDefault() {
+            if (confirm('确定要重置为默认配置吗？这将清除所有自定义设置。')) {
+                applyConfigToUI(DEFAULT_CONFIG);
+                updateSandboxConfig();
+                addOutputLine('🔄 配置已重置为默认值', 'success');
+                showToast('配置已重置', 'success');
+            }
+        }
+
+        // 导出配置
+        function exportConfig() {
+            try {
+                const config = getConfigFromUI();
+                const configJson = JSON.stringify(config, null, 2);
+                const blob = new Blob([configJson], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `sandbox-config-${new Date().toISOString().slice(0, 19).replace(/[:.]/g, '-')}.json`;
+                link.click();
+                URL.revokeObjectURL(url);
+                addOutputLine('📤 配置已导出', 'success');
+                showToast('配置已导出', 'success');
+            } catch (error) {
+                addOutputLine(`❌ 导出配置失败: ${error.message}`, 'error');
+                showToast('导出失败', 'error');
+            }
+        }
+
+        function initializeSandbox() {
+            try {
+                if (typeof window.AIForgeCore === 'undefined' || typeof window.AIForgeParser === 'undefined') {
+                    addOutputLine('❌ 依赖 UMD 未加载完整（需按顺序：ai-forge-core、ai-forge-parser），将使用模拟沙箱环境', 'warning');
+                    updateSandboxStatus('idle', '模拟沙箱环境');
+                    return false;
+                }
+
+                if (typeof window.AIForgeSandbox === 'undefined' ||
+                    (!window.AIForgeSandbox.ScriptSandbox && !window.AIForgeSandbox.createSandbox)) {
+                    addOutputLine('❌ AIForgeSandbox 未找到或缺少 ScriptSandbox/createSandbox，将使用模拟沙箱环境', 'warning');
+                    updateSandboxStatus('idle', '模拟沙箱环境');
+                    return false;
+                }
+
+                // 创建沙箱实例
+                const config = getSandboxConfig();
+
+                if (window.AIForgeSandbox.createSandbox) {
+                    sandboxInstance = window.AIForgeSandbox.createSandbox(config);
+                } else if (window.AIForgeSandbox.ScriptSandbox) {
+                    sandboxInstance = new window.AIForgeSandbox.ScriptSandbox(config);
+                } else {
+                    throw new Error('沙箱构造函数不可用');
+                }
+
+                addOutputLine('✅ 沙箱实例已初始化', 'success');
+                addOutputLine(`🔧 配置: 使用默认设置（详细错误已启用）`, 'debug');
+                updateSandboxStatus('idle', '沙箱已就绪');
+
+                // 显示配置来源
+                const uiConfig = getConfigFromUI();
+                const isDefaultConfig = JSON.stringify(uiConfig) === JSON.stringify(DEFAULT_CONFIG);
+                if (!isDefaultConfig) {
+                    addOutputLine('📋 已加载保存的配置设置', 'debug');
+                }
+
+                // 标记沙箱已准备好
+                isSandboxReady = true;
+
+                // 沙箱初始化后，尝试注册已有的实例
+                if (typeof window.instanceManager !== 'undefined' && window.instanceManager.registerToSandbox) {
+                    setTimeout(() => {
+                        const registered = window.instanceManager.registerToSandbox();
+                        if (registered) {
+                            addOutputLine('🔗 已将现有实例注册到沙箱', 'debug');
+                        }
+                    }, 100);
+                }
+
+                // 检查完整初始化状态
+                checkFullInitialization();
+
+                return true;
+            } catch (error) {
+                addOutputLine(`❌ 沙箱初始化失败: ${error.message}`, 'error');
+                addOutputLine('⚠️ 将使用模拟沙箱环境', 'warning');
+                updateSandboxStatus('idle', '模拟沙箱环境');
+
+                // 即使沙箱初始化失败，也标记为"准备好"（使用模拟环境）
+                isSandboxReady = true;
+                checkFullInitialization();
+
+                return false;
+            }
+        }
+
+        // 沙箱执行函数
+        async function executeInSandbox(scriptContent, executionName) {
+            try {
+                if (sandboxInstance && sandboxInstance.executeCode) {
+                    // 使用真实的沙箱API执行代码
+                    const options = executionName ? { name: executionName } : undefined;
+                    const result = await sandboxInstance.executeCode(scriptContent, options);
+                    return result;
+                } else {
+                    // 使用模拟沙箱环境
+                    return await executeInMockSandbox(scriptContent);
+                }
+            } catch (error) {
+                // 如果沙箱不可用，回退到模拟执行
+                addOutputLine('⚠️ 使用模拟沙箱环境执行', 'warning');
+                return await executeInMockSandbox(scriptContent);
+            }
+        }
+
+        // 模拟沙箱执行（备用方案）
+        async function executeInMockSandbox(scriptContent) {
+            return new Promise((resolve) => {
+                try {
+                    const outputs = [];
+                    const startTime = performance.now();
+
+                    // 重写 console 方法来捕获输出
+                    const mockConsole = {
+                        log: (...args) => {
+                            const message = args.map(arg =>
+                                typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+                            ).join(' ');
+                            outputs.push({ type: 'normal', message });
+                            addOutputLine(message, 'normal');
+                        },
+                        warn: (...args) => {
+                            const message = args.map(arg =>
+                                typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+                            ).join(' ');
+                            outputs.push({ type: 'warning', message });
+                            addOutputLine(message, 'warning');
+                        },
+                        error: (...args) => {
+                            const message = args.map(arg =>
+                                typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+                            ).join(' ');
+                            outputs.push({ type: 'error', message });
+                            addOutputLine(message, 'error');
+                        },
+                        debug: (...args) => {
+                            const message = args.map(arg =>
+                                typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+                            ).join(' ');
+                            outputs.push({ type: 'debug', message });
+                            addOutputLine(message, 'debug');
+                        }
+                    };
+
+                    // 创建安全的执行环境
+                    const sandboxGlobals = {
+                        console: mockConsole,
+                        Promise,
+                        Date,
+                        Math,
+                        JSON,
+                        Array,
+                        Object,
+                        String,
+                        Number,
+                        Boolean,
+                        RegExp,
+                        Error,
+                        setTimeout,
+                        setInterval,
+                        clearTimeout,
+                        clearInterval,
+                        performance: typeof performance !== 'undefined' ? performance : undefined
+                    };
+
+                    // 执行脚本
+                    const func = new Function(...Object.keys(sandboxGlobals), scriptContent);
+                    const result = func(...Object.values(sandboxGlobals));
+
+                    const endTime = performance.now();
+
+                    resolve({
+                        success: true,
+                        result: result,
+                        outputs: outputs,
+                        executionTime: endTime - startTime,
+                        statementCount: scriptContent.split('\n').filter(line => line.trim()).length
+                    });
+
+                } catch (error) {
+                    resolve({
+                        success: false,
+                        error: error.message,
+                        stack: error.stack
+                    });
+                }
+            });
+        }
+
+        // 脚本执行 - 支持持续运行实例
+        async function runScript() {
+            if (executionState.isRunning && executionState.isPaused) {
+                // 恢复执行
+                resumeScript();
+                return;
+            }
+
+            if (executionState.isRunning) {
+                showToast('脚本正在运行中', 'warning');
+                return;
+            }
+
+            try {
+                // 保存当前标签页内容
+                if (monacoEditor && currentTab) {
+                    const currentTabData = tabContents.get(currentTab);
+                    if (currentTabData) {
+                        currentTabData.content = monacoEditor.getValue();
+                    }
+                }
+
+                // 始终获取主脚本的内容
+                const mainTabData = tabContents.get('main');
+                const scriptContent = mainTabData ? mainTabData.content : '';
+
+                if (!scriptContent.trim()) {
+                    showToast('主脚本为空，请在主脚本标签页中输入要执行的代码', 'warning');
+                    return;
+                }
+
+                // 检测是否为持续运行脚本
+                const isContinuousScript = detectContinuousScript(scriptContent);
+
+                // 生成执行实例名称
+                const executionName = `main-script-${Date.now()}`;
+                executionState.currentExecutionName = executionName;
+
+                // 更新执行状态
+                executionState.isRunning = true;
+                executionState.isPaused = false;
+                executionState.canPause = isContinuousScript;
+                executionState.canStop = true;
+                executionState.currentScript = scriptContent;
+                executionState.startTime = Date.now();
+                executionState.totalPausedTime = 0;
+
+                // 更新UI状态
+                updateSandboxStatus('running', '正在执行脚本...');
+                updateExecutionStatus('running', isContinuousScript ? '持续运行脚本' : '普通脚本');
+                updateMediaControls();
+
+                addOutputLine('🚀 开始执行主脚本...', 'debug');
+                if (currentTab !== 'main') {
+                    addOutputLine(`📝 注意：当前在 ${tabContents.get(currentTab)?.title || '未知'} 标签页，但执行的是主脚本内容`, 'debug');
+                }
+
+                if (isContinuousScript) {
+                    addOutputLine('🔄 检测到持续运行脚本，可使用暂停/停止控制', 'info');
+                }
+
+                // 🔄 在执行前重新加载所有实例代码
+                addOutputLine('🔄 正在重新加载实例代码...', 'debug');
+                await reloadAllInstancesBeforeExecution();
+
+                executionStartTime = Date.now();
+
+                // 设置执行时间更新器
+                const timerInterval = setInterval(() => {
+                    if (!executionState.isPaused) {
+                        updateExecutionTimer(executionStartTime);
+                    }
+                }, 100);
+
+                // 执行脚本
+                const result = await executeInSandbox(scriptContent, executionName);
+
+                // 清除计时器
+                clearInterval(timerInterval);
+                updateExecutionTimer(executionStartTime);
+
+                // 显示结果
+                if (result.executionStatus === 'completed') {
+                    addOutputLine('✅ 主脚本执行完成', 'success');
+                    if (result.value !== undefined) {
+                        addOutputLine(`📤 返回值: ${JSON.stringify(result.value)}`, 'normal');
+                    }
+                    if (result.executionTime) {
+                        addOutputLine(`⏱️ 执行时间: ${result.executionTime.toFixed(2)}ms`, 'debug');
+                    }
+                    if (result.statementCount) {
+                        addOutputLine(`📊 执行语句数: ${result.statementCount}`, 'debug');
+                    }
+                    updateSandboxStatus('idle', '执行成功');
+                    showToast('脚本执行成功', 'success');
+                } else {
+                    // 检查是否是因为用户中断（暂停/停止）导致的失败
+                    const errorMessage = result.error?.message || result.error || '';
+                    const isUserInterruption = (result.executionStatus === 'stopped' || result.executionStatus === 'error') &&
+                        (errorMessage && (
+                            errorMessage.includes('SandboxStopException') ||
+                            errorMessage.includes('Execution stopped') ||
+                            errorMessage.includes('用户停止') ||
+                            errorMessage.includes('用户暂停')
+                        ));
+
+                    if (isUserInterruption) {
+                        addOutputLine(`⏹️ 脚本执行被中断: ${result.interruptReason || errorMessage}`, 'info');
+                        updateSandboxStatus('idle', '执行被中断');
+                        showToast('脚本执行被中断', 'info');
+                    } else {
+                        // 显示详细的错误信息
+                        if (result.error && typeof result.error === 'object') {
+                            addOutputLine(`❌ 脚本执行失败: ${result.error.message}`, 'error');
+                            if (result.error.code) {
+                                addOutputLine(`🔍 错误代码: ${result.error.code}`, 'error');
+                            }
+                            if (result.error.type) {
+                                addOutputLine(`📝 错误类型: ${result.error.type}`, 'error');
+                            }
+                            if (result.error.line !== undefined || result.error.column !== undefined) {
+                                addOutputLine(`📍 错误位置: 行 ${result.error.line || '?'}, 列 ${result.error.column || '?'}`, 'error');
+                            }
+                            if (result.error.context) {
+                                addOutputLine(`📋 错误上下文: ${result.error.context}`, 'error');
+                            }
+                        } else {
+                            addOutputLine(`❌ 脚本执行失败: ${errorMessage}`, 'error');
+                        }
+                        if (result.stack) {
+                            addOutputLine(`📍 错误堆栈: ${result.stack}`, 'error');
+                        }
+                        updateSandboxStatus('error', '执行失败');
+                        showToast('脚本执行失败', 'error');
+                    }
+                }
+
+            } catch (error) {
+                addOutputLine(`❌ 执行异常: ${error.message}`, 'error');
+                updateSandboxStatus('error', '执行异常');
+                showToast('脚本执行异常', 'error');
+            } finally {
+                // 重置执行状态
+                executionState.isRunning = false;
+                executionState.isPaused = false;
+                executionState.canPause = false;
+                executionState.canStop = false;
+                executionState.currentExecutionName = null; // 清除执行实例名称
+
+                // 更新UI
+                updateExecutionStatus('stopped', '脚本执行完成');
+                updateMediaControls();
+            }
+        }
+
+        // 暂停脚本执行
+        function pauseScript() {
+            if (!executionState.isRunning || executionState.isPaused) {
+                showToast('没有可暂停的脚本', 'warning');
+                return;
+            }
+
+            if (!executionState.canPause) {
+                showToast('当前脚本不支持暂停', 'warning');
+                return;
+            }
+
+            executionState.isPaused = true;
+            executionState.pauseTime = Date.now();
+
+            // 调用沙箱的暂停方法
+            if (sandboxInstance && sandboxInstance.pause && executionState.currentExecutionName) {
+                sandboxInstance.pause(executionState.currentExecutionName, '用户暂停');
+                addOutputLine('⏸️ 脚本执行已暂停', 'info');
+            }
+
+            // 尝试暂停全局控制对象
+            pauseGlobalControlObjects();
+
+            updateSandboxStatus('idle', '执行已暂停');
+            updateExecutionStatus('paused', '用户暂停');
+            updateMediaControls();
+            showToast('脚本已暂停', 'info');
+        }
+
+        // 恢复脚本执行
+        function resumeScript() {
+            if (!executionState.isRunning || !executionState.isPaused) {
+                showToast('没有可恢复的脚本', 'warning');
+                return;
+            }
+
+            // 计算暂停时间
+            if (executionState.pauseTime) {
+                executionState.totalPausedTime += Date.now() - executionState.pauseTime;
+                executionState.pauseTime = null;
+            }
+
+            executionState.isPaused = false;
+
+            // 调用沙箱的恢复方法
+            if (sandboxInstance && sandboxInstance.resume && executionState.currentExecutionName) {
+                sandboxInstance.resume(executionState.currentExecutionName, '用户恢复');
+                addOutputLine('▶️ 脚本执行已恢复', 'info');
+            }
+
+            // 尝试恢复全局控制对象
+            resumeGlobalControlObjects();
+
+            updateSandboxStatus('running', '执行已恢复');
+            updateExecutionStatus('running', '用户恢复');
+            updateMediaControls();
+            showToast('脚本已恢复', 'info');
+        }
+
+        // 停止脚本执行
+        function stopScript() {
+            if (!executionState.isRunning) {
+                showToast('没有正在运行的脚本', 'warning');
+                return;
+            }
+
+            // 调用沙箱的停止方法
+            if (sandboxInstance && sandboxInstance.stop && executionState.currentExecutionName) {
+                sandboxInstance.stop(executionState.currentExecutionName, '用户停止');
+                addOutputLine('⏹️ 脚本执行已停止', 'info');
+            }
+
+            // 尝试停止全局控制对象
+            stopGlobalControlObjects();
+
+            // 重置执行状态
+            executionState.isRunning = false;
+            executionState.isPaused = false;
+            executionState.canPause = false;
+            executionState.canStop = false;
+            executionState.currentExecutionName = null; // 清除执行实例名称
+
+            const totalTime = Date.now() - executionState.startTime - executionState.totalPausedTime;
+            addOutputLine(`📊 总执行时间: ${totalTime}ms (暂停时间: ${executionState.totalPausedTime}ms)`, 'debug');
+
+            updateSandboxStatus('idle', '执行已停止');
+            updateExecutionStatus('stopped', '用户停止');
+            updateMediaControls();
+            showToast('脚本已停止', 'info');
+        }
+
+        // 检测是否为持续运行脚本
+        function detectContinuousScript(scriptContent) {
+            const continuousPatterns = [
+                /setInterval\s*\(/,
+                /setTimeout\s*\(/,
+                /\.start\s*\(\s*\)/,
+                /while\s*\(\s*true\s*\)/,
+                /for\s*\(\s*;\s*;\s*\)/,
+                /requestAnimationFrame/,
+                /realtimeMonitor/,
+                /chatBotSimulator/,
+                /taskQueueProcessor/,
+                /gameWorld/,
+                /monitor\.start/,
+                /chatBot\.start/,
+                /taskProcessor\.start/,
+                /gameWorld\.start/
+            ];
+
+            return continuousPatterns.some(pattern => pattern.test(scriptContent));
+        }
+
+        // 暂停全局控制对象
+        function pauseGlobalControlObjects() {
+            const globalObjects = [
+                'realtimeMonitor',
+                'chatBotSimulator',
+                'taskQueueProcessor',
+                'gameWorld'
+            ];
+
+            globalObjects.forEach(objName => {
+                try {
+                    if (typeof window !== 'undefined' && window[objName] && window[objName].pause) {
+                        window[objName].pause();
+                        addOutputLine(`⏸️ 已暂停全局对象: ${objName}`, 'debug');
+                    }
+                } catch (error) {
+                    console.warn(`暂停 ${objName} 失败:`, error);
+                }
+            });
+        }
+
+        // 恢复全局控制对象
+        function resumeGlobalControlObjects() {
+            const globalObjects = [
+                'realtimeMonitor',
+                'chatBotSimulator',
+                'taskQueueProcessor',
+                'gameWorld'
+            ];
+
+            globalObjects.forEach(objName => {
+                try {
+                    if (typeof window !== 'undefined' && window[objName] && window[objName].pause) {
+                        // 大多数对象的pause方法是切换式的
+                        window[objName].pause();
+                        addOutputLine(`▶️ 已恢复全局对象: ${objName}`, 'debug');
+                    }
+                } catch (error) {
+                    console.warn(`恢复 ${objName} 失败:`, error);
+                }
+            });
+        }
+
+        // 停止全局控制对象
+        function stopGlobalControlObjects() {
+            const globalObjects = [
+                'realtimeMonitor',
+                'chatBotSimulator',
+                'taskQueueProcessor',
+                'gameWorld'
+            ];
+
+            globalObjects.forEach(objName => {
+                try {
+                    if (typeof window !== 'undefined' && window[objName] && window[objName].stop) {
+                        window[objName].stop();
+                        addOutputLine(`⏹️ 已停止全局对象: ${objName}`, 'debug');
+                    }
+                } catch (error) {
+                    console.warn(`停止 ${objName} 失败:`, error);
+                }
+            });
+        }
+
+        // Monaco Editor 初始化
+        function initializeMonacoEditor() {
+            // 检查是否已经初始化过
+            if (isMonacoEditorReady || monacoEditor) {
+                addOutputLine('⚠️ Monaco Editor 已经初始化，跳过重复初始化', 'warning');
+                return;
+            }
+
+            // 检查 require 是否可用，如果不可用则等待加载器完成
+            if (typeof require === 'undefined') {
+                // 如果加载器还在加载中，等待一段时间后重试
+                if (window.monacoLoaderLoaded === false) {
+                    addOutputLine('⏳ 等待 Monaco Editor loader 加载完成...', 'debug');
+                    setTimeout(() => initializeMonacoEditor(), 1000);
+                    return;
+                }
+                // 如果加载器已经尝试过但失败了，或者状态未知，再等待一下
+                else if (window.monacoLoaderLoaded === undefined) {
+                    addOutputLine('⏳ 等待 Monaco Editor loader 状态确认...', 'debug');
+                    setTimeout(() => initializeMonacoEditor(), 2000);
+                    return;
+                }
+                // 如果明确加载失败，尝试使用备用方案
+                else {
+                    addOutputLine('❌ Monaco Editor loader 未加载，尝试备用方案...', 'warning');
+                    // 尝试直接使用简单的textarea作为备用编辑器
+                    createFallbackEditor();
+                    return;
+                }
+            }
+
+            try {
+                // 检查是否已经配置过路径
+                if (!window.monacoConfigSet) {
+                    require.config({
+                        paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/min/vs' },
+                        'vs/nls': { availableLanguages: { '*': 'zh-cn' } },
+                        ignoreDuplicateModules: ['vs/editor/editor.main']
+                    });
+                    window.monacoConfigSet = true;
+                }
+
+                require(['vs/editor/editor.main'], function () {
+                    // 再次检查是否已经创建过编辑器
+                    if (monacoEditor) {
+                        addOutputLine('⚠️ Monaco Editor 实例已存在，跳过创建', 'warning');
+                        isMonacoEditorReady = true;
+                        checkFullInitialization();
+                        return;
+                    }
+
+                    try {
+                        // 检查 monaco 对象是否可用
+                        if (typeof monaco === 'undefined' || !monaco.editor) {
+                            throw new Error('Monaco Editor 对象不可用');
+                        }
+
+                        monacoEditor = monaco.editor.create(document.getElementById('editor-container'), {
+                            value: tabContents.get('main').content,
+                            language: 'javascript',
+                            theme: 'vs-dark',
+                            automaticLayout: true,
+                            minimap: { enabled: false },
+                            scrollBeyondLastLine: false,
+                            fontSize: 13,
+                            lineNumbers: 'on',
+                            roundedSelection: false,
+                            scrollbar: {
+                                vertical: 'visible',
+                                horizontal: 'visible'
+                            }
+                        });
+
+                        // 监听内容变化
+                        monacoEditor.onDidChangeModelContent(() => {
+                            if (currentTab) {
+                                const tabData = tabContents.get(currentTab);
+                                if (tabData) {
+                                    tabData.content = monacoEditor.getValue();
+                                    tabData.modified = true;
+                                }
+                            }
+                        });
+
+                        // 添加键盘快捷键
+                        monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+                            runScript();
+                        });
+
+                        // 标记 Monaco Editor 已准备好
+                        isMonacoEditorReady = true;
+
+                        addOutputLine('✅ Monaco Editor 已初始化', 'success');
+                        updateEditorStatus('Monaco Editor 已就绪');
+
+                        // 检查完整初始化状态
+                        checkFullInitialization();
+                    } catch (error) {
+                        addOutputLine(`❌ Monaco Editor 创建失败: ${error.message}`, 'error');
+                        updateEditorStatus('Monaco Editor 创建失败');
+                        console.error('Monaco Editor 创建错误:', error);
+
+                        // 如果创建失败，尝试使用备用编辑器
+                        setTimeout(() => {
+                            if (!isMonacoEditorReady) {
+                                addOutputLine('🔄 尝试使用备用编辑器...', 'warning');
+                                createFallbackEditor();
+                            }
+                        }, 1000);
+                    }
+                }, function (error) {
+                    addOutputLine(`❌ Monaco Editor 模块加载失败: ${error.message || '未知错误'}`, 'error');
+                    updateEditorStatus('Monaco Editor 加载失败');
+                    console.error('Monaco Editor 模块加载错误:', error);
+
+                    // 如果模块加载失败，尝试使用备用编辑器
+                    setTimeout(() => {
+                        if (!isMonacoEditorReady) {
+                            addOutputLine('🔄 尝试使用备用编辑器...', 'warning');
+                            createFallbackEditor();
+                        }
+                    }, 1000);
+                });
+            } catch (error) {
+                addOutputLine(`❌ Monaco Editor 初始化失败: ${error.message}`, 'error');
+                updateEditorStatus('Monaco Editor 初始化失败');
+                console.error('Monaco Editor 初始化错误:', error);
+            }
+        }
+
+        // 可折叠面板管理
+        function setupCollapsiblePanels() {
+            document.querySelectorAll('.collapsible').forEach(toggle => {
+                toggle.addEventListener('click', () => {
+                    const content = toggle.nextElementSibling;
+                    toggle.classList.toggle('collapsed');
+                    content.classList.toggle('collapsed');
+                });
+            });
+        }
+
+        // 拖动分隔器功能
+        function setupSplitter() {
+            const splitter = document.getElementById('splitter');
+            const mainContainer = document.querySelector('.main-container');
+            const leftPanel = mainContainer.querySelector('.panel:first-child');
+            const rightPanel = mainContainer.querySelector('.panel:last-child');
+
+            if (!splitter || !leftPanel || !rightPanel) {
+                console.warn('拖动分隔器初始化失败：未找到必要元素');
+                return;
+            }
+
+            // 初始化时使用flex布局
+            leftPanel.classList.add('flex-layout');
+            rightPanel.classList.add('flex-layout');
+
+            let isDragging = false;
+            let startX = 0;
+            let startLeftWidth = 0;
+
+            splitter.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                startX = e.clientX;
+                startLeftWidth = leftPanel.offsetWidth;
+
+                // 防止文本选择
+                document.body.style.userSelect = 'none';
+                document.body.style.cursor = 'col-resize';
+
+                // 切换到固定宽度模式
+                leftPanel.classList.remove('flex-layout');
+                rightPanel.classList.remove('flex-layout');
+                leftPanel.classList.add('fixed-width');
+                rightPanel.classList.add('fixed-width');
+
+                // 设置当前宽度作为固定宽度
+                leftPanel.style.width = `${leftPanel.offsetWidth}px`;
+                rightPanel.style.width = `${rightPanel.offsetWidth}px`;
+
+                e.preventDefault();
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+
+                const deltaX = e.clientX - startX;
+                const containerWidth = mainContainer.offsetWidth;
+                const splitterWidth = splitter.offsetWidth;
+
+                // 计算新的左面板宽度
+                let newLeftWidth = startLeftWidth + deltaX;
+
+                // 设置最小和最大宽度限制
+                const minWidth = 300;
+                const maxWidth = containerWidth - minWidth - splitterWidth;
+
+                newLeftWidth = Math.max(minWidth, Math.min(newLeftWidth, maxWidth));
+
+                // 计算右面板宽度
+                const newRightWidth = containerWidth - newLeftWidth - splitterWidth;
+
+                // 应用新宽度
+                leftPanel.style.width = `${newLeftWidth}px`;
+                rightPanel.style.width = `${newRightWidth}px`;
+
+                // 触发Monaco Editor的布局更新
+                if (monacoEditor) {
+                    setTimeout(() => {
+                        monacoEditor.layout();
+                    }, 0);
+                }
+            });
+
+            document.addEventListener('mouseup', () => {
+                if (isDragging) {
+                    isDragging = false;
+                    document.body.style.userSelect = '';
+                    document.body.style.cursor = '';
+
+                    // 拖动结束后保持固定宽度模式
+                    // 不切换回flex布局，保持用户设置的宽度
+                }
+            });
+
+            // 处理鼠标离开窗口的情况
+            document.addEventListener('mouseleave', () => {
+                if (isDragging) {
+                    isDragging = false;
+                    document.body.style.userSelect = '';
+                    document.body.style.cursor = '';
+
+                    // 拖动结束后保持固定宽度模式
+                    // 不切换回flex布局，保持用户设置的宽度
+                }
+            });
+
+            // 添加重置布局功能
+            function resetLayout() {
+                const mainContainer = document.querySelector('.main-container');
+                const leftPanel = mainContainer.querySelector('.panel:first-child');
+                const rightPanel = mainContainer.querySelector('.panel:last-child');
+
+                if (leftPanel && rightPanel) {
+                    // 切换回flex布局
+                    leftPanel.classList.remove('fixed-width');
+                    rightPanel.classList.remove('fixed-width');
+                    leftPanel.classList.add('flex-layout');
+                    rightPanel.classList.add('flex-layout');
+
+                    // 清除固定宽度样式
+                    leftPanel.style.width = '';
+                    rightPanel.style.width = '';
+
+                    // 触发Monaco Editor的布局更新
+                    if (monacoEditor) {
+                        setTimeout(() => {
+                            monacoEditor.layout();
+                        }, 100);
+                    }
+
+                    addOutputLine('⚖️ 面板布局已重置为50/50', 'debug');
+                }
+            }
+
+            // 暴露重置函数供按钮调用
+            window.resetLayout = resetLayout;
+        }
+
+        // 事件监听器
+        function setupEventListeners() {
+            // 为主脚本标签页添加点击事件监听器
+            const mainTab = document.querySelector('[data-tab="main"]');
+            if (mainTab) {
+                mainTab.addEventListener('click', (e) => {
+                    if (!e.target.classList.contains('tab-close')) {
+                        switchTab('main');
+                    }
+                });
+            }
+
+            // 预设脚本选择器
+            document.getElementById('preset-selector').addEventListener('change', (e) => {
+                if (e.target.value) {
+                    loadPresetScript(e.target.value);
+                    e.target.value = ''; // 重置选择器
+                }
+            });
+
+            // 媒体控制按钮事件监听器
+            document.getElementById('run-script-btn').addEventListener('click', runScript);
+            document.getElementById('pause-script-btn').addEventListener('click', pauseScript);
+            document.getElementById('stop-script-btn').addEventListener('click', stopScript);
+
+            // 清空输出按钮
+            document.getElementById('clear-output-btn').addEventListener('click', clearOutput);
+
+            // 重置布局按钮
+            document.getElementById('reset-layout-btn').addEventListener('click', () => {
+                if (typeof window.resetLayout === 'function') {
+                    window.resetLayout();
+                    showToast('面板布局已重置', 'success');
+                }
+            });
+
+            // 复制输出按钮
+            document.getElementById('copy-output-btn').addEventListener('click', () => {
+                const outputContent = document.getElementById('output-content');
+                const text = outputContent.innerText;
+                navigator.clipboard.writeText(text).then(() => {
+                    showToast('输出已复制到剪贴板', 'success');
+                }).catch(() => {
+                    showToast('复制失败', 'error');
+                });
+            });
+
+            // 保存日志按钮
+            document.getElementById('save-output-btn').addEventListener('click', () => {
+                const outputContent = document.getElementById('output-content');
+                const text = outputContent.innerText;
+                const blob = new Blob([text], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `sandbox-log-${new Date().toISOString().slice(0, 19).replace(/[:.]/g, '-')}.txt`;
+                link.click();
+                URL.revokeObjectURL(url);
+                showToast('日志已保存', 'success');
+            });
+
+            // 配置变更监听器
+            // 当前没有可配置的UI选项
+
+            // 实例管理按钮
+            document.getElementById('add-instance-tab').addEventListener('click', addNewInstance);
+            document.getElementById('refresh-instances-btn').addEventListener('click', refreshInstanceList);
+            document.getElementById('load-instances-btn').addEventListener('click', loadInstanceLibrary);
+
+            // 配置管理按钮
+            document.getElementById('reset-config-btn').addEventListener('click', resetConfigToDefault);
+            document.getElementById('export-config-btn').addEventListener('click', exportConfig);
+
+            // 键盘快捷键
+            document.addEventListener('keydown', (e) => {
+                if (e.ctrlKey || e.metaKey) {
+                    switch (e.key) {
+                        case 'Enter':
+                            e.preventDefault();
+                            runScript();
+                            break;
+                    }
+                }
+            });
+
+            // 窗口大小变化时自动调整编辑器和面板
+            window.addEventListener('resize', () => {
+                if (monacoEditor) {
+                    monacoEditor.layout();
+                }
+
+                // 重新计算面板宽度比例（仅在固定宽度模式下）
+                const mainContainer = document.querySelector('.main-container');
+                const leftPanel = mainContainer.querySelector('.panel:first-child');
+                const rightPanel = mainContainer.querySelector('.panel:last-child');
+                const splitter = document.getElementById('splitter');
+
+                if (leftPanel && rightPanel && splitter && leftPanel.classList.contains('fixed-width')) {
+                    const containerWidth = mainContainer.offsetWidth;
+                    const splitterWidth = splitter.offsetWidth;
+                    const currentLeftWidth = leftPanel.offsetWidth;
+                    const currentRightWidth = rightPanel.offsetWidth;
+                    const totalCurrentWidth = currentLeftWidth + currentRightWidth;
+
+                    if (totalCurrentWidth > 0) {
+                        // 按比例调整
+                        const leftRatio = currentLeftWidth / totalCurrentWidth;
+                        const rightRatio = currentRightWidth / totalCurrentWidth;
+
+                        const availableWidth = containerWidth - splitterWidth;
+                        const newLeftWidth = Math.max(300, availableWidth * leftRatio);
+                        const newRightWidth = Math.max(300, availableWidth * rightRatio);
+
+                        // 确保总宽度不超过可用宽度
+                        if (newLeftWidth + newRightWidth <= availableWidth) {
+                            leftPanel.style.width = `${newLeftWidth}px`;
+                            rightPanel.style.width = `${newRightWidth}px`;
+                        } else {
+                            // 如果超出，重新分配为50/50
+                            const halfWidth = (availableWidth - 20) / 2; // 留一点余量
+                            leftPanel.style.width = `${halfWidth}px`;
+                            rightPanel.style.width = `${halfWidth}px`;
+                        }
+                    }
+                }
+            });
+        }
+
+        // 清理函数
+        function cleanup() {
+            try {
+                // 清理Monaco Editor
+                if (monacoEditor && typeof monacoEditor.dispose === 'function') {
+                    monacoEditor.dispose();
+                    monacoEditor = null;
+                }
+
+                // 清理沙箱实例
+                if (sandboxInstance && typeof sandboxInstance.dispose === 'function') {
+                    sandboxInstance.dispose();
+                    sandboxInstance = null;
+                }
+
+                // 清理实例管理器
+                if (typeof window.instanceManager !== 'undefined' && window.instanceManager.cleanup) {
+                    window.instanceManager.cleanup();
+                }
+
+                // 重置状态
+                isMonacoEditorReady = false;
+                isSandboxReady = false;
+                isAppFullyInitialized = false;
+
+                // 只在控制台输出，避免在页面卸载时操作DOM
+                if (console && console.log) {
+                    console.log('🧹 应用清理完成');
+                }
+            } catch (error) {
+                if (console && console.error) {
+                    console.error('清理过程中发生错误:', error);
+                }
+            }
+        }
+
+        // 安全的清理函数（用于页面隐藏时）
+        function safeCleanup() {
+            try {
+                // 只清理Monaco Editor，其他资源保留
+                if (monacoEditor && typeof monacoEditor.dispose === 'function') {
+                    monacoEditor.dispose();
+                    monacoEditor = null;
+                    isMonacoEditorReady = false;
+                }
+            } catch (error) {
+                if (console && console.warn) {
+                    console.warn('安全清理过程中发生错误:', error);
+                }
+            }
+        }
+
+        // 创建备用编辑器（当Monaco Editor加载失败时）
+        function createFallbackEditor() {
+            try {
+                const editorContainer = document.getElementById('editor-container');
+                if (!editorContainer) {
+                    addOutputLine('❌ 编辑器容器未找到', 'error');
+                    return;
+                }
+
+                // 清空容器
+                editorContainer.innerHTML = '';
+
+                // 创建简单的textarea
+                const textarea = document.createElement('textarea');
+                textarea.id = 'fallback-editor';
+                textarea.style.width = '100%';
+                textarea.style.height = '100%';
+                textarea.style.border = 'none';
+                textarea.style.outline = 'none';
+                textarea.style.fontFamily = 'Consolas, Monaco, "Courier New", monospace';
+                textarea.style.fontSize = '13px';
+                textarea.style.lineHeight = '1.5';
+                textarea.style.padding = '10px';
+                textarea.style.resize = 'none';
+                textarea.style.backgroundColor = '#1e1e1e';
+                textarea.style.color = '#d4d4d4';
+                textarea.value = tabContents.get('main').content;
+
+                // 添加键盘快捷键支持
+                textarea.addEventListener('keydown', function (e) {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        runScript();
+                    }
+                });
+
+                // 监听内容变化
+                textarea.addEventListener('input', function () {
+                    if (currentTab) {
+                        const tabData = tabContents.get(currentTab);
+                        if (tabData) {
+                            tabData.content = textarea.value;
+                            tabData.modified = true;
+                        }
+                    }
+                });
+
+                editorContainer.appendChild(textarea);
+
+                // 标记为已准备好（使用备用编辑器）
+                isMonacoEditorReady = true;
+                monacoEditor = {
+                    getValue: () => textarea.value,
+                    setValue: (value) => { textarea.value = value; },
+                    dispose: () => { /* 备用编辑器不需要特殊清理 */ },
+                    onDidChangeModelContent: (callback) => {
+                        textarea.addEventListener('input', callback);
+                    },
+                    addCommand: () => { /* 备用编辑器不支持命令 */ },
+                    updateOptions: () => { /* 备用编辑器不支持选项更新 */ }
+                };
+
+                addOutputLine('✅ 已创建备用编辑器（简单文本区域）', 'success');
+                updateEditorStatus('备用编辑器已就绪');
+
+                // 检查完整初始化状态
+                checkFullInitialization();
+
+            } catch (error) {
+                addOutputLine(`❌ 创建备用编辑器失败: ${error.message}`, 'error');
+                updateEditorStatus('编辑器创建失败');
+            }
+        }
+
+        // 初始化应用
+        function initializeApp() {
+            addOutputLine('🚀 正在初始化沙箱测试器...', 'debug');
+
+            // 初始化时禁用相关按钮
+            updateButtonStates();
+
+            // 加载保存的配置
+            const savedConfig = loadConfigFromStorage();
+            applyConfigToUI(savedConfig);
+            updateConfigStatus('已保存');
+            addOutputLine('📋 已加载配置设置', 'debug');
+
+            // 设置事件监听器
+            setupEventListeners();
+
+            // 设置可折叠面板
+            setupCollapsiblePanels();
+
+            // 设置拖动分隔器
+            setupSplitter();
+
+            // 初始化Monaco Editor
+            setTimeout(() => {
+                initializeMonacoEditor();
+            }, 100);
+
+            // 设置超时机制，如果Monaco Editor在15秒内没有加载成功，就使用备用编辑器
+            setTimeout(() => {
+                if (!isMonacoEditorReady && !monacoEditor) {
+                    addOutputLine('⏰ Monaco Editor 加载超时，切换到备用编辑器', 'warning');
+                    createFallbackEditor();
+                }
+            }, 15000);
+
+            // 尝试初始化沙箱
+            setTimeout(() => {
+                initializeSandbox();
+            }, 500);
+
+            // 自动生成注册代码（如果有实例的话）
+            setTimeout(() => {
+                autoGenerateInstanceRegistry();
+            }, 600);
+
+            addOutputLine('✅ 沙箱测试器初始化完成', 'success');
+            showToast('沙箱测试器已就绪', 'success');
+        }
+
+        // 页面加载完成后初始化
+        document.addEventListener('DOMContentLoaded', initializeApp);
+
+        // 页面卸载时清理资源（使用 beforeunload 替代 unload 以避免权限策略违规）
+        window.addEventListener('beforeunload', cleanup);
+
+        // 使用 pagehide 事件作为 unload 的替代方案
+        window.addEventListener('pagehide', cleanup);
+
+        // 添加 visibilitychange 事件监听器，当页面变为隐藏时清理资源
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'hidden') {
+                // 页面变为隐藏状态时进行安全清理
+                safeCleanup();
+            } else if (document.visibilityState === 'visible') {
+                // 页面重新显示时，如果Monaco Editor被清理了，尝试重新初始化
+                if (!monacoEditor && !isMonacoEditorReady) {
+                    setTimeout(() => {
+                        initializeMonacoEditor();
+                    }, 100);
+                }
+            }
+        });
+
+    </script>
+</body>
+
+</html>
